@@ -1,0 +1,894 @@
+/* =====================================================================
+   RETINA TRACKER: APP CODE                     (this one file is the app)
+
+   FOR THE DOCTOR
+   Give this whole file to Claude or another AI assistant, say what you want
+   changed, and ask for the complete changed file back. On the phone open
+   Configure, App code, Load new version. Your entries are kept separately
+   and are not in this file. Never paste patient details into the chat.
+
+   FOR THE AI ASSISTANT: RULES
+   1. Return the complete file, in one piece, as plain text. No other files.
+   2. Raise VERSION below (1.0 to 1.1) with every change.
+   3. Do NOT change SCHEMA, or rename or remove any stored field (see STORED
+      DATA). To store something new, add an optional field and treat a missing
+      value as "not recorded", because old entries will not have it.
+   4. No internet: no fetch, no outside scripts, fonts, images or analytics.
+      The phone blocks them. Never open or alter browser storage directly.
+      Saving goes only through job(), as described in SAVING.
+   5. Never put patient data, sample patients or passwords in this file.
+   6. Figures are worked out in PART 2 only. If the doctor did not ask for a
+      figure to change, do not touch PART 2. If they did, add a test in PART 7
+      and tell them, in plain words, which past figures will change.
+   7. Keep window.RetinaApp and its fields (end of file). The phone runs
+      selfTest() and draws every screen on a copy of the entries before it
+      accepts a new version. If anything fails, the old version stays.
+   8. Escape text typed by the doctor with esc() before putting it in HTML.
+
+   STORED DATA (D)
+   D.visits[]  id, uhid, date 'YYYY-MM-DD', time 'HH:MM', ts (saved at, ms),
+               pay 'Paying'|'Free', pin, inv[] names, drugs[] names, gp, ind,
+               rop, star, note, vaR, vaL, post (added from the post-op list),
+               startAt (ms) and sec (exam seconds), reLog[{t,x}] re-exams
+               added by editing: t start ms, x seconds, both null if untimed,
+               tr[] treatments: k 'Injections'|'Lasers'|'Surgeries', name,
+               eye 'R'|'L'|'B', done, dd (date done), n (sittings),
+               oth, amt (for "Others"), res {va, c, re} the result
+   D.surg[]    id, uhid, date, ts, pay, pin, type, eye, dx, note, star, oth,
+               amt, res, stop (hide from post-op list), chk (checked on)
+   D.rop[]     id, uhid, date, ts, pay, pin, drug, eye, n (sittings), note
+   D.days{}    by date: op opinions, rop telescreening, tot total OPD, mo,
+               fe, emr, notes[{t,x}], out (left out of figures),
+               away[{k 'Left'|'Late'|'Whole day', r reason, f from, to,
+               a OPD total on leaving, b on return, n note, rest}]
+   D.kv        lists, off (hidden items), hide (hidden report parts),
+               prices {name:[{from,p,f,s}]} p paying, f free or null if not
+               offered, s sittings; fair [{from,mo,fe,me,cr,ba}]; set {...}
+   Prices and fair share are dated lists: past figures keep the old values.
+
+   SAVING
+   Change D, call touch(id) if the change is to a visit, then
+   job('Message', undoFunction). job() saves every change in one step.
+
+   PARTS  1 look and starting values   2 rules and figures   3 PDF
+          4 logging screens            5 report screens      6 configure
+          7 tests
+   ===================================================================== */
+(function(){
+'use strict';
+const VERSION='1.0',SCHEMA=1;
+
+// ============ PART 1: look and starting values ============
+const CSS=`:root{--g:#F4F6F6;--w:#FFFFFF;--ink:#17252C;--mu:#56656D;--ln:#E1E7E8;--a:#1D5C6C;--t:#DFECEF;--at:#7A4E0E;--ab:#F8F0E1;--seg:#E8EDEE;--red:#9A3B32}
+html,body{height:100%}
+body{margin:0;background:var(--g);-webkit-text-size-adjust:100%}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+#app,.app{color:var(--ink);font-family:Figtree,'Segoe UI',system-ui,sans-serif;font-size:16px;line-height:1.4}
+h1,h2,p{margin:0}h1{font-size:22px;line-height:1.2;font-weight:600}h2{font-size:14px;font-weight:500;color:var(--mu)}
+h2.big{font-size:16px;font-weight:600;color:var(--ink)}
+button,input,select{font:inherit;color:inherit}button{border:0;padding:0;cursor:pointer;background:none;touch-action:manipulation}
+input,select{border:0;background:none;min-width:0}input::placeholder{color:#66757C}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+[role=dialog]:focus{outline:none}
+.mu{color:var(--mu)}.s{font-size:14px}.b{font-weight:600}.num{font-variant-numeric:tabular-nums}.amb{color:var(--at)}.ac{color:var(--a)}.f1{flex:1;min-width:0}
+.row{display:flex;align-items:center;gap:12px}.col{display:flex;flex-direction:column;gap:16px;min-width:0}.g8{gap:8px}.g6{gap:6px}
+/* frame */
+.narrow{height:100vh;height:100dvh;display:flex;flex-direction:column;position:relative;overflow:hidden}
+.narrow main{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:14px 16px 16px;scrollbar-width:none}
+.narrow .page{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.wide{min-height:100vh;display:flex}
+.wide main{flex:1;min-width:0;padding:32px clamp(24px,3vw,48px) 40px}
+.wide .page{max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:24px}
+.wide h1{font-size:26px}
+.two{display:flex;flex-direction:column;gap:16px}.wide .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 40px;align-items:start}.wide .two.str{align-items:stretch;gap:24px}
+.wide .two>.col{gap:24px}
+.tabs{flex:none;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);padding:6px 8px max(12px,env(safe-area-inset-bottom));background:var(--w);border-top:1px solid var(--ln)}
+.tabs a{position:relative;min-height:50px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;text-decoration:none;font-size:12px;font-weight:500;color:var(--mu)}
+.tabs a[aria-current]{color:var(--a);font-weight:600}
+.dot{position:absolute;top:2px;left:calc(50% + 7px);min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--a);color:#fff;font-size:11px;line-height:17px;text-align:center}
+.rail{flex:0 0 232px;background:var(--w);padding:28px 16px 20px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;align-self:flex-start;height:100vh;overflow-y:auto}
+.rail .nm{padding:0 12px 14px;font-size:18px;font-weight:600}.rail h2{padding:14px 12px 4px}
+.nav{min-height:46px;padding:0 12px;border-radius:14px;display:flex;align-items:center;gap:12px;text-decoration:none;font-weight:500;color:var(--mu);width:100%;text-align:left}
+.nav[aria-current]{background:var(--t);color:var(--a);font-weight:600}
+/* header */
+.hd{display:flex;align-items:center;gap:8px;min-height:48px}.hd .f1{padding-right:4px}
+.ib{flex:none;width:44px;height:44px;border-radius:50%;display:grid;place-items:center}.narrow .hd>.ib:first-child{margin-left:-10px}
+.sub{font-size:14px;color:var(--mu);display:inline-flex;align-items:center;gap:2px;min-height:24px}
+button.sub{color:var(--a);font-weight:500;padding:6px 0;margin:-6px 0;position:relative}button.sub::after{content:'';position:absolute;inset:-6px -8px}
+.pill{flex:none;min-height:44px;padding:0 16px;border-radius:22px;background:var(--w);font-size:15px;font-weight:500;white-space:nowrap;display:inline-flex;align-items:center;gap:8px}
+.pill.on{background:var(--t);color:var(--a);box-shadow:inset 0 0 0 1.5px var(--a)}
+.pill.act{color:var(--a);font-weight:600}.pill.tint{background:var(--t);color:var(--a);font-weight:600}.pill.fill{background:var(--a);color:#fff;font-weight:600}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.card{background:var(--w);border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.box{background:var(--w);border-radius:20px;padding:4px 16px;min-width:0}
+.grp{display:flex;flex-direction:column;gap:8px;min-width:0}
+.lab{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:24px}
+.lk{position:relative;color:var(--a);font-size:14px;font-weight:600;min-height:24px;white-space:nowrap}.lk::after{content:'';position:absolute;inset:-10px -8px}
+.li{min-height:56px;display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;border-top:1px solid var(--ln);padding:6px 0}
+.li:first-child{border-top:0}
+.li>.f1>div+div{font-size:14px;color:var(--mu)}
+.seg{display:flex;padding:3px;gap:2px;border-radius:24px;background:var(--seg)}
+.seg>*{flex:1 1 auto;min-height:44px;padding:0 12px;border-radius:22px;font-size:15px;font-weight:600;color:var(--mu);white-space:nowrap}
+.seg>[aria-pressed=true]{background:#fff;color:var(--a);box-shadow:0 1px 2px rgba(23,37,44,.14)}
+.card .seg,.box .seg{background:var(--seg)}.seg.eye{flex:none;width:156px}.seg.eye>*{padding:0}.seg.need{box-shadow:0 0 0 1.5px var(--at)}
+.pri{min-height:52px;padding:0 24px;border-radius:26px;background:var(--a);color:#fff;font-size:17px;font-weight:600;white-space:nowrap}
+.pri:disabled{background:#B4C0C4;cursor:default}.sec{min-height:52px;padding:0 20px;border-radius:26px;background:var(--seg);font-weight:600}.sec.red{color:var(--red)}
+.fld{display:flex;flex-direction:column;min-width:0}.fld>span{font-size:13px;color:var(--mu);display:flex;justify-content:space-between;gap:8px}.fld input{height:44px;width:100%;padding:0;font-weight:500}
+.in{height:44px;border-radius:14px;background:var(--g);padding:0 14px;font-weight:600;text-align:right}.in.l{text-align:left;font-weight:500}
+.dt{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border-radius:22px;background:var(--g);font-size:15px;font-weight:600;white-space:nowrap;cursor:pointer}
+.dt.past{background:var(--ab);color:var(--at)}.dt input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.dt:focus-within{outline:2px solid var(--a);outline-offset:2px}
+.sel{position:relative;display:inline-flex;align-items:center}.sel select{appearance:none;-webkit-appearance:none;width:100%;min-height:44px;border-radius:22px;padding:0 36px 0 16px;background:var(--w);font-size:15px;font-weight:600;cursor:pointer}.sel svg{position:absolute;right:12px;pointer-events:none;color:var(--mu)}.sel.g select{background:var(--g)}
+.step{display:flex;align-items:center;gap:4px}.step button{width:44px;height:44px;border-radius:50%;background:var(--g);display:grid;place-items:center}.step b{min-width:40px;text-align:center;font-size:18px;font-variant-numeric:tabular-nums}
+.step.xl{gap:20px;justify-content:center}.step.xl button{width:64px;height:64px}.step.xl button:last-child{background:var(--t);color:var(--a)}.step.xl b{min-width:90px;font-size:64px;line-height:1;font-weight:400}
+.sw{flex:none;padding:8px 0}.sw i{display:block;width:48px;height:28px;padding:3px;border-radius:14px;background:#B4C0C4}.sw i::after{content:'';display:block;width:22px;height:22px;border-radius:50%;background:#fff}.sw[aria-checked=true] i{background:var(--a)}.sw[aria-checked=true] i::after{transform:translateX(20px)}
+.t3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tb{min-height:84px;border-radius:18px;background:var(--w);padding:12px;text-align:left;display:flex;flex-direction:column;gap:4px;font-size:14px;min-width:0;align-items:stretch}.tb b{font-size:15px;font-weight:600;display:flex;justify-content:space-between;align-items:center}.tb.on{background:var(--t);color:var(--a);box-shadow:inset 0 0 0 1.5px var(--a)}.tb span{line-height:1.3;overflow-wrap:anywhere}
+.t2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tip{min-height:56px;padding:8px 14px;border-radius:16px;background:var(--t);color:var(--a);text-align:left;font-size:15px;font-weight:600}.tip span{display:block;font-size:13px;font-weight:500;color:#3B5E69}
+.note{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:16px;background:var(--ab);color:var(--at);font-size:15px}.note.i{background:var(--t);color:var(--a)}
+.drop{margin:0 -16px;border-top:1px solid var(--ln);padding:0 16px}
+.save{flex:none;background:var(--w)}.narrow .save{border-top:1px solid var(--ln);padding:10px 16px 10px}.wide .save{border-radius:20px;padding:16px 16px 16px 20px}
+.save .in2{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:8px}
+.stat{flex:none;min-height:44px;padding:4px 16px;display:flex;align-items:center;justify-content:center;gap:10px;font-size:14px;font-weight:600;background:var(--t);color:var(--a);width:100%}.stat.fail{background:var(--ab);color:var(--at)}
+.wide .stat{position:fixed;left:calc(50% + 116px);bottom:24px;transform:translateX(-50%);width:auto;border-radius:22px;padding:4px 20px;z-index:4;box-shadow:0 6px 24px rgba(23,37,44,.16)}
+.scrim{position:fixed;inset:0;z-index:5;background:rgba(23,37,44,.38);display:flex;align-items:flex-end;justify-content:center}
+.sheet{width:100%;max-width:640px;max-height:92%;overflow-y:auto;background:var(--g);border-radius:28px 28px 0 0;padding:22px 16px max(24px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:16px}
+.wide .scrim{align-items:center;padding:24px}.wide .sheet{max-width:480px;max-height:min(760px,92vh);border-radius:28px;padding:26px}
+.sheet .foot{position:sticky;bottom:0;display:flex;gap:8px}.sheet .foot>*{flex:1}
+.drawer{position:absolute;inset:0 auto 0 0;width:min(320px,86%);background:var(--w);padding:20px 16px;display:flex;flex-direction:column;gap:6px;overflow-y:auto}
+.drawer .nav{min-height:60px;color:var(--ink);font-size:17px}.drawer .nav[aria-current]{color:var(--a)}.drawer .nav small{display:block;font-size:14px;font-weight:400;color:var(--mu)}
+
+.pick{width:100%;min-height:52px;display:flex;align-items:center;gap:12px;text-align:left;border-top:1px solid var(--ln)}.pick:first-child{border-top:0}.pk{border-top:1px solid var(--ln)}.pk:first-child{border-top:0}.pk .pick{border-top:0}
+.tick{flex:none;width:24px;height:24px;border-radius:8px;box-shadow:inset 0 0 0 1.5px #A9B6BB;display:grid;place-items:center;color:#fff}.tick.r{border-radius:50%}.tick.on{background:var(--a);box-shadow:none}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;padding:0 0 14px;align-items:center}.ctl .seg>*{padding:0 11px}.ctl .seg.eye{width:138px}.ctl .seg.eye>*{padding:0}
+.tile{background:var(--w);border-radius:20px;padding:16px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;min-width:0;font-size:14px;line-height:1.35;color:var(--mu)}.tile b{display:block;font-size:32px;line-height:1.1;font-weight:500;color:var(--ink)}.tile strong{display:block;font-weight:600;color:var(--ink)}
+.t{width:100%;border-collapse:separate;border-spacing:0;font-size:15px;font-variant-numeric:tabular-nums}.t th,.t td{padding:12px 0 12px 6px;text-align:right;font-weight:400;border-bottom:1px solid var(--ln)}.t th:first-child{text-align:left;padding-left:0}.t thead th{font-size:14px;font-weight:500;color:var(--mu);padding-bottom:8px}.t td:nth-child(2){font-weight:600}.t tbody tr:last-child>*{border-bottom:0}
+.plot{position:relative;height:168px}.months{position:absolute;inset:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}.months button{border-radius:12px;display:flex;align-items:flex-end;justify-content:center;font-size:13px;color:var(--mu);padding-bottom:4px}.months .on{background:var(--g);color:var(--ink);font-weight:600}
+.over{position:absolute;left:0;right:0;pointer-events:none}.pt{position:absolute;width:9px;height:9px;margin:-6.5px 0 0 -6.5px;border:2px solid #fff;border-radius:50%;background:var(--a);box-sizing:content-box}
+.bars{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:end;justify-items:center}.bars i{width:24px;border-radius:4px 4px 0 0;background:#9DBAC2}.bars .on{background:var(--a)}
+.hb div+div{margin-top:4px;height:8px;border-radius:0 4px 4px 0;background:var(--a)}
+.fade{opacity:.38;transition:opacity .2s;pointer-events:none}
+.state{min-height:min(420px,60vh);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;color:var(--mu)}.state b{font-size:18px;font-weight:600;color:var(--ink)}
+.iris .pu{transform-origin:32px 32px;animation:pu 2.2s ease-in-out infinite}@keyframes pu{0%,100%{transform:scale(.72)}50%{transform:scale(1.28)}}
+@media(prefers-reduced-motion:reduce){.iris .pu{animation:none}.fade{transition:none}}
+.app svg{display:block}
+.sel.va select{font-size:14px;padding:0 26px 0 12px}.sel.va svg{right:8px}
+.sel.va select{padding-left:6px;text-align:right}
+
+.narrow .yo{font-size:14px}.narrow .yo th,.narrow .yo td{padding-left:4px}.narrow .yo th:first-child{padding-left:0}.yo td:last-child{font-weight:600;color:var(--a)}
+
+.gate{max-width:420px;width:100%;margin:0 auto;padding:clamp(24px,9vh,96px) 4px 24px;display:flex;flex-direction:column;gap:16px;text-align:center}.gate .iris{align-self:center;margin-bottom:4px}.gate h1{font-size:28px;margin-bottom:6px}.gate ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+.tip .dt{background:var(--w)}.tip .dt span{display:inline;font-size:14px;font-weight:600;color:inherit}
+.foot .pri{padding:0 12px}.pri.wrap{white-space:normal;line-height:1.2}
+`;
+
+const FIRST_LISTS={
+ Injections:['Avastin','Ranibizumab biosimilar','Eylea','Vabysmo','Accentrix','Ozurdex','IVTA'],
+ Lasers:['PRP','Sectoral PRP','Barrage / focal laser','SMPL'],
+ Surgeries:['Vitrectomy','Buckle + vitrectomy','Scleral buckle','Silicon oil removal','Core vitrectomy','PPL + SFIOL','Scleral fixation of IOL','Others'],
+ Investigations:['OCT','OCTA','FFA','B-scan','Fundus photo','HFA','Blood investigations'],
+ Drugs:['Lubricants','NSAIDs','Antioxidants','Steroid drops'],
+ 'Surgery diagnoses':['RRD','VH','TRD','MH','ERM','SOR','Endoph','CMRD','SFIOL','Cortex / nuc drop','Vit lavage','re RD','Others'],
+ 'ROP treatments':['Avastin','Ranibizumab biosimilar','Accentrix','Eylea','PRP laser'],
+ Complications:['None','Raised IOP','Endophthalmitis','Haemorrhage','Other'],
+ 'Away reasons':['OT','Meeting','Class','Leave','Permission','Other']};
+// Starting prices: [paying, free or null if not offered, usual sittings]
+const FIRST_PRICES={Avastin:[5000,1500],'Ranibizumab biosimilar':[9000,null],Accentrix:[18000,null],Eylea:[26000,null],Vabysmo:[62000,null],Ozurdex:[25000,null],IVTA:[2000,500],
+ PRP:[1000,300,2],'Sectoral PRP':[1000,300,1],'Barrage / focal laser':[750,300,1],SMPL:[750,300,1],'PRP laser':[1000,300,1],
+ OCT:[750,250],OCTA:[750,250],'B-scan':[750,250],HFA:[750,250],'Fundus photo':[250,0],FFA:[1500,500],'Blood investigations':[1500,500],
+ Vitrectomy:[50000,9000],'Buckle + vitrectomy':[50000,9000],'Scleral buckle':[50000,9000],'PPL + SFIOL':[50000,9000],'Scleral fixation of IOL':[50000,9000],'Core vitrectomy':[20000,2000],'Silicon oil removal':[10000,1500],
+ Lubricants:[150,150],NSAIDs:[250,250],Antioxidants:[450,450],'Steroid drops':[50,50],Gp:[1500,1500]};
+const DAY0='2020-01-01';
+const tr=(k,name,eye,done,n)=>({k,name,eye,done:!!done,n:n||1});
+const VA=['Not taken','6/6','6/9','6/12','6/18','6/24','6/36','6/60','3/60','CF','HM','PL','No PL'];
+const emptyData=()=>({schema:SCHEMA,visits:[],surg:[],rop:[],days:{},kv:{}});
+// add anything missing, so entries saved by an older version still open
+function fill(d){
+ d.visits=d.visits||[];d.surg=d.surg||[];d.rop=d.rop||[];d.days=d.days||{};const k=d.kv=d.kv||{};
+ k.lists=k.lists||{};for(const x in FIRST_LISTS)k.lists[x]=k.lists[x]||[...FIRST_LISTS[x]];
+ k.off=k.off||{LasersSMPL:true};k.hide=k.hide||{};
+ k.prices=k.prices||{};for(const x in FIRST_PRICES)if(!k.prices[x]){const[p,f,s]=FIRST_PRICES[x];k.prices[x]=[{from:DAY0,p,f,s:s||1}]}
+ k.fair=k.fair&&k.fair.length?k.fair:[{from:DAY0,mo:1,fe:.5,me:1,cr:.5,ba:5}];
+ const o=(n,inv,t=[],drugs=[],gp=false)=>({n,inv,tr:t,drugs,gp});
+ k.set={fu:1,po:7,pod:3,ig:30,mi:60,mr:60,mg:0,rd:7,h1:'07:30',h2:'18:00',h3:'08:45',n1:'',n2:'',sal:[],bkd:'',mode:'Paying',late:'',bkNo:'',
+  pres:[o('OCT only',['OCT']),o('OCT + Avastin',['OCT'],[tr('Injections','Avastin','')]),o('OCT + Eylea',['OCT'],[tr('Injections','Eylea','')]),o('OCT + PRP',['OCT'],[tr('Lasers','PRP','',0,2)]),o('Dry eye drugs',[],[],['Lubricants','Antioxidants'],true)],...(k.set||{})};
+ d.schema=SCHEMA;return d}
+
+// ============ PART 2: rules and figures ============
+const pad=n=>String(n).padStart(2,'0');
+const ymdOf=t=>{const d=new Date(t);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+const msAt=(d,hm)=>new Date(d+'T'+(hm||'00:00')+':00').getTime();
+const addD=(d,n)=>{const x=new Date(d+'T12:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)};
+const nd=(a,b)=>Math.max(0,Math.round((new Date(b+'T12:00Z')-new Date(a+'T12:00Z'))/864e5)+1);
+const dim=ym=>new Date(Date.UTC(+ym.slice(0,4),+ym.slice(5,7),0)).getUTCDate();
+const addM=(ym,n)=>{const t=+ym.slice(0,4)*12+ +ym.slice(5,7)-1+n;return Math.floor(t/12)+'-'+pad(t%12+1)};
+const moveM=(d,n)=>{const ym=addM(d.slice(0,7),n);return ym+'-'+pad(Math.min(+d.slice(8),dim(ym)))};
+const mins=t=>{const[a,b]=t.split(':');return a*60+ +b};
+const numOr=v=>v===''||v===null||v===undefined||isNaN(Number(v))?null:Number(v);
+const at=(list,date)=>{let b=null,e=null;for(const x of list){if(x.from<=date&&(!b||x.from>=b.from))b=x;if(!e||x.from<e.from)e=x}return b||e};
+
+// Rules(D): every figure in the app comes from here. Make a new one after D changes.
+function Rules(D){
+ const K=D.kv,byD=new Map(),byU=new Map(),LINK=new Map(),TAKES=new Map(),DS=new Map(),C=new Map();
+ const push=(m,k,x)=>{const a=m.get(k);a?a.push(x):m.set(k,[x])};
+ const u=x=>{let o=byU.get(x);if(!o)byU.set(x,o={v:[],s:[],r:[]});return o};
+ D.visits.forEach(v=>{push(byD,v.date,v);u(v.uhid).v.push(v)});D.surg.forEach(s=>u(s.uhid).s.push(s));D.rop.forEach(s=>u(s.uhid).r.push(s));
+ const ord=(a,b)=>(a.ts||0)-(b.ts||0)||(a.id<b.id?-1:1),byDate=(a,b)=>a.date<b.date?-1:a.date>b.date?1:ord(a,b);
+ byD.forEach(a=>a.sort(ord));
+ // Linking. A surgery takes over earlier surgery advice for that patient; an ROP treatment takes over earlier injection or
+ // laser advice. Linked advice is not counted again. Advice already marked done links only if it is the same procedure.
+ const same=(t,name,eye,v,x)=>v.date===x.date||(t.name===name&&(t.eye===eye||t.eye==='B'||eye==='B'));
+ byU.forEach(o=>{if(!o.s.length&&!o.r.length)return;o.v.sort(byDate);
+  const link=(list,kinds,name)=>[...list].sort(byDate).forEach(x=>o.v.forEach(v=>v.date<=x.date&&v.tr.forEach(t=>{if(kinds.includes(t.k)&&!LINK.has(t)&&(!t.done||same(t,name(x),x.eye,v,x))){LINK.set(t,x);push(TAKES,x.id,t)}})));
+  link(o.s,['Surgeries'],x=>x.type);link(o.r,['Injections','Lasers'],x=>x.drug==='PRP laser'?'PRP':x.drug)});
+ // ---- prices: the price in force on the advice date; "not offered" to Free patients counts as nothing ----
+ const amt=(name,pay,date,eye,n)=>{const l=K.prices[name];if(!l||!l.length)return 0;const p=at(l,date);return((pay==='Free'?p.f:p.p)||0)*(eye==='B'?2:1)*(n||1)};
+ const trAmt=(t,v)=>t.name==='Others'?+t.amt||0:amt(t.name,v.pay,v.date,t.eye,t.k==='Lasers'?t.n:1);
+ const surgAmt=s=>s.type==='Others'?+s.amt||0:amt(s.type,s.pay,s.date,s.eye);
+ const ropAmt=s=>amt(s.drug,s.pay,s.date,s.eye,s.drug==='PRP laser'?s.n:1);
+ // ---- time away ----
+ const gone=x=>x.k!=='Whole day'&&(x.rest||(!x.to&&!!x.f)); // did not come back, or not back yet
+ function awayOf(d){const D0=D.days[d],o={excl:0,whole:false,out:!!(D0&&D0.out),missing:false,iv:[]};if(!D0)return o;
+  const tot=numOr(D0.tot)||0;
+  D0.away.forEach(x=>{if(x.k==='Whole day'){o.whole=true;return}
+   const a=numOr(x.a),b=numOr(x.b),s=msAt(d,x.f);
+   if(gone(x)&&!(b!==null&&!x.rest)){if(a===null)o.missing=true;else o.excl+=Math.max(0,tot-a);o.iv.push([s,Math.max(s,msAt(d,K.set.h2))]);return}
+   if(a!==null&&b!==null)o.excl+=Math.max(0,b-a);else o.missing=true;
+   if(x.to||gone(x))o.iv.push([s,x.to?msAt(d,x.to):Math.max(s,msAt(d,K.set.h2))])});
+  return o}
+ // ---- one day's fair share ----
+ function dayShare(d,seen){const x=D.days[d],tot=x?numOr(x.tot)||0:0;
+  if(!(tot>0&&x.mo>=1))return{ok:false,why:'total'};
+  const a=awayOf(d);if(a.whole||a.out)return{ok:false,why:'away'};if(a.missing)return{ok:false,why:'missing'};
+  const P=tot-a.excl;if(!(P>0))return{ok:false,why:'check'};
+  const w=at(K.fair,d),W=x.mo*w.mo+x.fe*w.fe,fair=w.me/W;if(!(W>0))return{ok:false,why:'total'};
+  return{ok:true,P,W,my:w.me,fair,exp:P*fair,cred:seen+((+x.op||0)+(+x.rop||0))*w.cr,ba:w.ba}}
+ // ---- one day's counts and timings ----
+ function dayStat(d){let o=DS.get(d);if(o)return o;const st=K.set,rows=byD.get(d)||[];
+  DS.set(d,o={seen:0,pay:0,free:0,ind:0,post:0,gp:0,reP:0,re:0,ex:[0,0],exI:[0,0],exN:[0,0],bt:[0,0],rt:[0,0],inv:{},drugs:{},tr:{},ropV:0});
+  const us=new Map(),T=[],add=(a,x)=>{a[0]+=x;a[1]++};
+  const timed=(t,x,re,ind)=>{if(!t||x===null||x===undefined||ymdOf(t)!==d)return;T.push([t,x]);
+   if(re){if(x>=st.mr&&x<=st.ig*60)add(o.rt,x)}else if(x>=st.mi&&x<=st.ig*60){add(o.ex,x);add(ind?o.exI:o.exN,x)}};
+  rows.forEach(v=>{const first=!us.has(v.uhid);if(first)us.set(v.uhid,0);else us.set(v.uhid,us.get(v.uhid)+1);
+   if(first){o.seen++;v.pay==='Free'?o.free++:o.pay++}
+   timed(v.startAt,v.sec,!first,v.ind);
+   (v.reLog||[]).forEach(e=>{us.set(v.uhid,us.get(v.uhid)+1);timed(e.t,e.x,true)});
+   if(v.ind)o.ind++;if(v.post)o.post++;if(v.gp)o.gp++;if(v.rop)o.ropV++;
+   v.inv.forEach(n=>o.inv[n]=(o.inv[n]||0)+1);v.drugs.forEach(n=>o.drugs[n]=(o.drugs[n]||0)+1);
+   v.tr.forEach(t=>{if(LINK.has(t))return;const k=t.k+'|'+t.name,q=o.tr[k]||(o.tr[k]={adv:0,done:0});q.adv++;if(t.done)q.done++})});
+  us.forEach(n=>{if(n){o.reP++;o.re+=n}});
+  T.sort((a,b)=>a[0]-b[0]);const iv=awayOf(d).iv;
+  for(let i=1;i<T.length;i++){const e=T[i-1][0]+T[i-1][1]*1000,g=(T[i][0]-e)/1000;if(g<st.mg||g<0||g>st.ig*60||iv.some(x=>x[0]<=T[i][0]&&x[1]>=e))continue;add(o.bt,g)}
+  return o}
+ const dates=[...new Set([...byD.keys(),...Object.keys(D.days)])].sort();
+ const firstV=[...D.visits,...D.surg,...D.rop].reduce((a,x)=>!a||x.date<a?x.date:a,'');
+ const within=(l,f,t)=>l.filter(x=>x.date>=f&&x.date<=t);
+ // ---- every count for a period ----
+ function sum(f,t){const key='s'+f+t;if(C.has(key))return C.get(key);
+  const o={seen:0,pay:0,free:0,ind:0,post:0,gp:0,reP:0,re:0,ex:[0,0],exI:[0,0],exN:[0,0],bt:[0,0],rt:[0,0],ropV:0,inv:{},drugs:{},tr:{},op:0,tele:0,emr:0,emrMine:0,emrDays:0,
+   cnt:0,left:0,out:0,P:0,exp:0,seenC:0,cred:0,oP:0,oW:0,myW:0,ba:5,entries:0};
+  dates.forEach(d=>{if(d<f||d>t)return;const s=dayStat(d),x=D.days[d];o.entries+=(byD.get(d)||[]).length;
+   ['seen','pay','free','ind','post','gp','reP','re','ropV'].forEach(k=>o[k]+=s[k]);['ex','exI','exN','bt','rt'].forEach(k=>{o[k][0]+=s[k][0];o[k][1]+=s[k][1]});
+   ['inv','drugs'].forEach(k=>{for(const n in s[k])o[k][n]=(o[k][n]||0)+s[k][n]});for(const n in s.tr){const q=o.tr[n]||(o.tr[n]={adv:0,done:0});q.adv+=s.tr[n].adv;q.done+=s.tr[n].done}
+   if(x){o.op+=+x.op||0;o.tele+=+x.rop||0;if(numOr(x.emr)!==null){o.emr+=+x.emr;o.emrMine+=s.seen;o.emrDays++}}
+   const y=dayShare(d,s.seen);
+   if(y.ok){o.cnt++;o.P+=y.P;o.exp+=y.exp;o.seenC+=s.seen;o.cred+=y.cred;o.oP+=Math.max(0,y.P-s.seen);o.oW+=y.W-y.my;o.myW+=y.my;o.ba=y.ba}
+   else if(y.why==='away')o.out++;else if(s.seen||y.why!=='total')o.left++});
+  o.surg=within(D.surg,f,t);o.rop=within(D.rop,f,t);o.od=new Set(o.surg.map(x=>x.date)).size;
+  o.ropB=o.ropV?new Set(within(D.visits,f,t).filter(v=>v.rop).map(v=>v.uhid)).size:0;
+  o.ratio=o.exp>0?o.seenC/o.exp:null;o.ratioC=o.exp>0?o.cred/o.exp:null;
+  o.vs=o.oW>0&&o.oP>0&&o.myW>0?o.seenC/o.myW/(o.oP/o.oW)*100:null;
+  o.share=o.P?o.seenC/o.P*100:null;o.fair=o.P?o.exp/o.P*100:null;
+  const cN=o.ex[1]+o.rt[1],ca=cN?(o.ex[0]+o.rt[0])/cN:null,ba=o.bt[1]?o.bt[0]/o.bt[1]:null;
+  o.util=ca!==null&&ba!==null&&ca+ba>0?ca/(ca+ba)*100:null;
+  const av=x=>x[1]?x[0]/x[1]:null;o.exA=av(o.ex);o.exIA=av(o.exI);o.exNA=av(o.exN);o.btA=av(o.bt);o.rtA=av(o.rt);
+  C.set(key,o);return o}
+ // ---- time away, by reason ----
+ function awaySum(f,t,now){const st=K.set,o={};
+  for(const d in D.days){if(d<f||d>t)continue;const day=D.days[d],tot=numOr(day.tot);
+   day.away.forEach(x=>{const q=o[x.r]||(o[x.r]={n:0,whole:0,min:0,miss:0,gap:0});
+    if(x.k==='Whole day'){q.whole++;q.min+=Math.max(0,mins(st.h2)-mins(st.h1));return}
+    q.n++;const s=x.f?msAt(d,x.f):null,end=msAt(d,st.h2),e=x.to?msAt(d,x.to):x.rest||d!==ymdOf(now)?end:Math.min(now,end);
+    if(s!==null&&(x.to||gone(x)))q.min+=Math.max(0,(e-s)/6e4);
+    const a=numOr(x.a),b=gone(x)&&numOr(x.b)===null?tot:numOr(x.b);if(a!==null&&b!==null)q.miss+=Math.max(0,b-a);else q.gap++})}
+  return o}
+ // ---- money. adv = advised, con = confirmed; each is [OPD, OT, ROP] x [paying, free] ----
+ function money(f,t){const key='m'+f+t;if(C.has(key))return C.get(key);
+  const z=()=>[[0,0],[0,0],[0,0]],adv=z(),con=z(),on=d=>d>=f&&d<=t;
+  D.visits.forEach(v=>{const c=v.pay==='Free'?1:0,h=on(v.date);
+   if(h){let b=0;v.inv.forEach(n=>b+=amt(n,v.pay,v.date));v.drugs.forEach(n=>b+=amt(n,v.pay,v.date));if(v.gp)b+=amt('Gp',v.pay,v.date);adv[0][c]+=b;con[0][c]+=b}
+   v.tr.forEach(x=>{const m=trAmt(x,v);if(!m)return;if(h)adv[0][c]+=m;if(x.done&&!LINK.has(x)&&on(x.dd&&x.dd>v.date?x.dd:v.date))con[0][c]+=m})});
+  const op=(l,i,a)=>l.forEach(s=>{if(!on(s.date))return;const c=s.pay==='Free'?1:0,m=a(s);con[i][c]+=m;if(!TAKES.has(s.id))adv[i][c]+=m});
+  op(D.surg,1,surgAmt);op(D.rop,2,ropAmt);
+  const T=a=>a.reduce((n,x)=>n+x[0]+x[1],0),o={adv,con,advT:T(adv),conT:T(con)};C.set(key,o);return o}
+ // salary earned between two dates; a new amount applies from its month onward
+ const salOf=m=>{let b=null;K.set.sal.forEach(s=>{if(s.m<=m&&(!b||s.m>=b.m))b=s});return b?+b.a:0};
+ function salary(f,t){let n=0;for(let m=f.slice(0,7);m<=t.slice(0,7);m=addM(m,1)){const L=dim(m),a=m===f.slice(0,7)?+f.slice(8):1,b=m===t.slice(0,7)?+t.slice(8):L;n+=salOf(m)*(b-a+1)/L}return n}
+ // ---- record of surgery and treatment ----
+ const LOW=[...VA].reverse().slice(0,-1),lv=x=>LOW.indexOf(x);
+ const mid=l=>l.length?[...l].sort((a,b)=>a-b)[Math.floor((l.length-1)/2)]:null;
+ const eyeVa=(v,e)=>{const a=e==='L'?['vaL','vaR']:['vaR','vaL'];return e==='B'&&lv(v[a[0]])<0?v[a[1]]:v[a[0]]};
+ const vaBefore=s=>{const o=byU.get(s.uhid);let b=null;if(o)o.v.forEach(v=>{if(v.date<=s.date&&!v.post&&lv(eyeVa(v,s.eye))>=0&&(!b||byDate(b,v)<0))b=v});return b?eyeVa(b,s.eye):'Not taken'};
+ function record(f,t){const key='x'+f+t;if(C.has(key))return C.get(key);
+  const s=sum(f,t),vs=within(D.visits,f,t),cnt=(l,k)=>{const m={};l.forEach(x=>{const n=k(x);if(n)m[n]=(m[n]||0)+1});return Object.entries(m).sort((a,b)=>b[1]-a[1])};
+  const rows=k=>{const m=Object.keys(s.tr).filter(x=>x.startsWith(k+'|')).map(x=>[x.slice(k.length+1),s.tr[x].adv,s.tr[x].done]);return m.sort((a,b)=>b[1]-a[1])};
+  const R=s.surg.filter(x=>x.res),bad=R.filter(x=>x.res.c&&x.res.c!=='None').length,rep=R.filter(x=>x.res.re==='Yes').length;
+  const pr=l=>{const q=l.filter(([a,b])=>lv(a)>=0&&lv(b)>=0);return{n:q.length,a:mid(q.map(x=>lv(x[0]))),b:mid(q.map(x=>lv(x[1])))}};
+  const inj=[];let injDone=0;vs.forEach(v=>v.tr.forEach(x=>{if(x.k!=='Injections'||LINK.has(x)||!x.done)return;injDone++;if(x.res)inj.push([eyeVa(v,x.eye),x.res.va])}));
+  const E={R:'right eye',L:'left eye',B:'both eyes'},stars=[...s.surg.filter(x=>x.star).map(x=>[x.date,x.type+', '+E[x.eye]]),...vs.filter(v=>v.star).map(v=>[v.date,v.tr.length?v.tr.map(x=>x.name+', '+E[x.eye]).join('; '):v.inv.join(', ')||'OPD visit'])].sort((a,b)=>b[0].localeCompare(a[0]));
+  const ia=rows('Injections'),la=rows('Lasers'),ro=cnt(s.rop,x=>x.drug),lz=s.rop.filter(x=>/laser/i.test(x.drug)).length;
+  const o={surg:s.surg.length,ia,la,inj:ia.reduce((a,x)=>a+x[1],0),done:ia.reduce((a,x)=>a+x[2],0),fu:R.length,c:bad,rp:rep,cp:R.length?bad/R.length*100:null,rpp:R.length?rep/R.length*100:null,
+   ty:cnt(s.surg,x=>x.type),dg:cnt(s.surg,x=>x.dx),ro,lz,ri:s.rop.length-lz,rt2:s.rop.length,rb:s.ropB,rv:s.ropV,op:s.op,
+   vS:{...pr(R.map(x=>[vaBefore(x),x.res.va])),of:s.surg.length},vI:{...pr(inj),of:injDone},nc:stars};
+  C.set(key,o);return o}
+ return{D,byD,byU,LINK,TAKES,dates,first:firstV,amt,trAmt,surgAmt,ropAmt,awayOf,dayShare,dayStat,sum,awaySum,money,salary,record,LOW,vaBefore,visitsOn:d=>byD.get(d)||[],of:x=>byU.get(x)||{v:[],s:[],r:[]}}}
+
+// ---- the report periods ----
+const PER=['This month','Last month','This financial year','Last financial year','All time','Custom dates'];
+function span(p,today,first,CD){const ym=today.slice(0,7),fy=+today.slice(5,7)>=4?+today.slice(0,4):today.slice(0,4)-1;
+ if(p==='This month')return[ym+'-01',today];
+ if(p==='Last month'){const m=addM(ym,-1);return[m+'-01',m+'-'+pad(dim(m))]}
+ if(p==='This financial year')return[fy+'-04-01',today];
+ if(p==='Last financial year')return[fy-1+'-04-01',fy+'-03-31'];
+ if(p==='Custom dates')return[CD.f,CD.t];
+ return[first||today,today]}
+
+// ============ PART 3: PDF (A4, drawn on the phone, no outside service) ============
+const MF=['January','February','March','April','May','June','July','August','September','October','November','December'],num=n=>Number(n).toLocaleString('en-IN'),unesc=t=>String(t).replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&amp;/g,'&');
+function makePDF(which,o){
+ const R=[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+ const B=[278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584];
+ const X={'×':[0xD7,584],'–':[0x96,556],'−':[0x96,556],'\u00a0':[0x20,278],'’':[0x92,250],'·':[0xB7,278]};
+ const code=c=>X[c]?X[c][0]:c.charCodeAt(0)<256?c.charCodeAt(0):63;
+ const width=(s,z,b)=>[...s].reduce((n,c)=>n+(X[c]?X[c][1]:(b?B:R)[c.charCodeAt(0)-32]||556),0)*z/1000;
+ const rgb=h=>[1,3,5].map(i=>(parseInt(h.slice(i,i+2),16)/255).toFixed(3)).join(' ');
+ const INK='#17252C',MU='#56656D',LN='#D5DDDF',A='#1D5C6C',H=841.89,L=51,Wd=493;
+ const pages=[[]];let y=0,pg=0;const out=s=>pages[pg].push(s),n=v=>(+v).toFixed(2);
+ const T=(x,yy,s,z=10.5,k={})=>{s=unesc(s).replace(/₹/g,'Rs ');if(k.w){while(s.length>2&&width(s,z,k.b)>k.w)s=s.slice(0,-2).trimEnd()+'.'}const w=width(s,z,k.b),px=k.r?x-w:k.c?x-w/2:x;out(`BT /${k.b?'F2':'F1'} ${z} Tf ${rgb(k.f||INK)} rg ${n(px)} ${n(H-yy)} Td (${[...s].map(c=>{const d=code(c);return d>126||d<32?'\\'+d.toString(8).padStart(3,'0'):'()\\'.includes(c)?'\\'+c:c}).join('')}) Tj ET`)};
+ const box=(x,yy,w,h,f)=>out(`${rgb(f)} rg ${n(x)} ${n(H-yy-h)} ${n(w)} ${n(h)} re f`);
+ const path=(p,f,w,d)=>out(`${rgb(f)} RG ${w} w 1 j 1 J [${d||''}] 0 d ${p.map(([a,b],i)=>`${n(a)} ${n(H-b)} ${i?'l':'m'}`).join(' ')} S [] 0 d`);
+ const wrap=(s,z,w,b)=>{const r=[];let l='';for(const t of s.split(' ')){const q=l?l+' '+t:t;if(l&&width(q,z,b)>w){r.push(l);l=t}else l=q}r.push(l);return r};
+ const room=h=>{if(y+h>795){pages.push([]);pg=pages.length-1;y=56}};
+ const Q=o.R,E=o.X,D=o.six,MO=D.M,fmt=num;
+ // blocks: {h, draw(x, y, w)}
+ const table=(t,[heads,rows],w0)=>({h:26+rows.length*19.5+14,draw(x,yy,w){T(x,yy+11,t,12,{b:1});const c=heads.length-1,a=Array.isArray(w0),f=a?w0[0]:w0,cw=(w-w*f)/c,X=i=>a?x+w*w0[i]:x+w*f+cw*i; // w0: share of the width for the first column, or that and where each other column ends
+  yy+=28;heads.forEach((h,i)=>i&&T(X(i),yy,h,9.5,{r:1,f:MU}));path([[x,yy+6],[x+w,yy+6]],LN,.7);rows.forEach((r,j)=>{const ry=yy+19.5*(j+1);r.forEach((v,i)=>i?T(X(i),ry,v,10,{r:1,b:i===1}):T(x,ry,v,10,{w:w*f-6}));if(j<rows.length-1)path([[x,ry+6],[x+w,ry+6]],LN,.5)})}});
+ const hbars=(t,rows)=>({h:20+rows.length*22,draw(x,yy,w){T(x,yy+11,t,12,{b:1});const m=Math.max(1,...rows.map(r=>r[1]));rows.forEach(([l,v],i)=>{const q=yy+28+i*22;T(x,q,l,10,{w:w-50});T(x+w,q,num(v),10,{b:1,r:1});box(x,q+4,w*v/m,3.6,A)})}});
+ const seg0=(l,f,st)=>{let c=[];const end=()=>{if(c.length===1)box(c[0][0]-1.5,c[0][1]-1.5,3,3,f);else if(c.length)path(c,f,st?1:2,st);c=[]};l.forEach(q=>q?c.push(q):end());end()};
+ const share={h:128,draw(x,yy,w){T(x,yy+11,'My share, last six months',12,{b:1});const vs=[...D.SH,...D.FR].filter(v=>v!==null);if(!vs.length){T(x,yy+50,'No OPD totals yet',10,{f:MU});return}const g=(Math.max(...vs)-Math.min(...vs))*.12||1,lo=Math.min(...vs)-g,hi=Math.max(...vs)+g,p=(v,i)=>v===null?null:[x+w*(i+.5)/6,yy+92-(v-lo)/(hi-lo)*66];seg0(D.FR.map(p),'#6E7E84','3 3');seg0(D.SH.map(p),A);MO.forEach((m,i)=>T(x+w*(i+.5)/6,yy+108,m,9,{c:1,f:MU}));let l=5;while(l>0&&D.SH[l]===null)l--;T(x,yy+124,`Solid: mine, ${D.SH[l].toFixed(1)}% in ${MO[l]}. Dashed: fair, ${D.FR[l].toFixed(1)}%.`,9,{f:MU})}};
+ const pats={h:128,draw(x,yy,w){T(x,yy+11,'Patients seen, last six months',12,{b:1});const mx=Math.max(1,...D.PT);D.PT.forEach((v,i)=>{const h=(v||0)/mx*58,c=x+w*(i+.5)/6;if(v!==null){box(c-9,yy+94-h,18,h,A);T(c,yy+90-h,num(v),9,{c:1})}T(c,yy+108,MO[i],9,{c:1,f:MU})})}};
+ const pairs=b=>{b=b.filter(Boolean);for(let i=0;i<b.length;i+=2){const h=Math.max(b[i].h,b[i+1]?b[i+1].h:0);room(h);b[i].draw(L,y,(Wd-30)/2);if(b[i+1])b[i+1].draw(L+(Wd+30)/2,y,(Wd-30)/2);y+=h+18}};
+ const stats=a=>{a=a.filter(Boolean);for(let i=0;i<a.length;i+=4){room(50);let mx=0;a.slice(i,i+4).forEach(([v,l],j)=>{const x=L+j*(Wd/4);T(x,y+16,v,19);const ls=wrap(l,9.5,Wd/4-14);ls.forEach((s,k)=>T(x,y+30+k*12,s,9.5,{f:MU}));mx=Math.max(mx,ls.length)});y+=34+mx*12}y+=10};
+ const head=(t,p)=>{y=56;T(L,y+14,t,21,{b:1});T(L,y+31,p,11,{f:MU});T(L+Wd,y+14,o.name||'',11,{b:1,r:1});T(L+Wd,y+31,o.role||'',11,{r:1,f:MU});path([[L,y+44],[L+Wd,y+44]],INK,.8);y+=62};
+ const s=o.show;
+ const yt=o.Y&&table('Compared with last year',o.Y.t,.34),yl=o.Y?wrap(o.Y.n,9,(Wd-30)/2):[],yo=yt&&{h:yt.h+yl.length*12,draw(x,yy,w){yt.draw(x,yy,w);yl.forEach((l,i)=>T(x,yy+yt.h+6+i*12,l,9,{f:MU}))}};
+ if(which==='Workload'){
+  head('Workload',Q.span);
+  const big=Q.s.ratio===null?'–':+Q.s.ratio.toFixed(2)+'×',hx=L+width(big,58,1)+18;T(L,y+44,big,58,{b:1,f:A});T(hx,y+22,'fair share '+Q.lab,15,{b:1});T(hx,y+40,fmt(Q.seenC)+' patients seen on counted days, '+fmt(Q.exp)+' expected',11,{f:MU});y+=70;
+  stats([s.seen&&[fmt(Q.uniq),'Unique patients'+(Q.chg?', '+Q.chg:'')],s.vs&&[Q.vs,'Of other doctors’ average'],Q.s.ratio!==null&&[(Q.sur>0?'+':'')+fmt(Math.abs(Q.sur)),'Patients '+(Q.sur<0?'below':'above')+' fair share'],s.surg&&[fmt(Q.surg),'Surgeries on '+Q.od+(Q.od===1?' day':' days')],s.exams&&[fmt(Q.ex),'Exams, with '+fmt(Q.re)+' re-exams'],s.exams&&[Q.rt,'Spent on re-exams'],s.rop&&[fmt(Q.rb),'ROP babies, '+Q.rv+' visits'],s.rop&&[fmt(Q.rt2),'ROP treatments']]);
+  if(o.money){T(L,y+10,'Money',12,{b:1});T(L+Wd,y+10,Q.adv+' advised · '+Q.conf+' confirmed',11,{b:1,r:1});y+=30}
+  const drop=[!s.seen&&'Patients seen',!s.vs&&'Me vs others',!s.surg&&'Surgeries'];
+  pairs([Q.six&&share,Q.six&&s.seen&&pats,!yo&&Q.cmp&&table('Compared with the month before',[Q.cmp[0],Q.cmp[1].filter(r=>!drop.includes(r[0]))],.34),yo,s.away&&Q.away.length&&table('Time away from OPD',[['','Times','Time','Missed'],Q.away],.3)]);
+  const note='Fair share divides each day’s OPD total by the doctors present: a medical officer counts '+Q.w.mo+', a fellow '+Q.w.fe+'. Patients who came while I was away are not counted. '+(s.vs?'Other doctors’ average is a pooled figure for the group. ':'')+Q.cntT+' '+(s.emr&&Q.s.emrDays?'Hospital EMR count for the same period: '+fmt(Q.emr)+'. ':'')+'All data is self-entered.';
+  const ls=wrap(note,9.5,Wd);room(30+ls.length*13);y=Math.max(y,776-ls.length*13);path([[L,y],[L+Wd,y]],LN,.7);T(L,y+16,'How this is worked out',9.5,{b:1});ls.forEach((l,i)=>T(L,y+30+i*13,l,9.5,{f:MU}));
+ }else{
+  head('Surgical and clinical record',Q.span);
+  stats([[fmt(E.surg),'Surgeries'],[fmt(E.inj),'Injections advised, '+fmt(E.done)+' done'],s.comp&&E.fu&&[E.cp.toFixed(1)+'%','Complications, '+E.c+' of '+E.fu+' followed up'],s.comp&&E.fu&&[E.rpp.toFixed(1)+'%','Repeat surgery, '+E.rp+' of '+E.fu],s.rop&&[fmt(Q.rt2),'ROP treatments: '+E.ri+' injections, '+E.lz+' lasers'],s.rop&&[fmt(Q.rb),'ROP babies seen, '+Q.rv+' visits'],s.op&&[fmt(Q.op),'Opinions given to fellows']]);
+  const nc=E.nc.slice(0,15).map(([d,a])=>[a,MF[d.slice(5,7)-1].slice(0,3)+' '+d.slice(0,4)]),half=Math.ceil(nc.length/2),cases={h:26+half*19.5,draw(x0,yy){const w=(Wd-30)/2;T(x0,yy+11,'Notable cases'+(E.nc.length>15?', latest 15':''),12,{b:1});nc.forEach(([a,c],i)=>{const x=x0+(i<half?0:w+30),q=yy+30+i%half*19.5;T(x,q,a,10,{w:w-60});T(x+w,q,c,10,{r:1,f:MU})})}};
+  const vis=s.vis&&E.vS.n+E.vI.n>0&&table('Vision, middle patient',[['','Before','After','Followed up'],[['Surgery',E.vS],['Injections',E.vI]].filter(r=>r[1].n).map(([l,q])=>[l,o.LOW[q.a],o.LOW[q.b],q.n+' of '+fmt(q.of)])],[.28,.46,.66,1]);
+  const las=table('Lasers',[['','Advised','Done'],E.la],.52);
+  const p0=pg,few=(l,n)=>l.length>n?[...l.slice(0,n-1),['Others',l.slice(n-1).reduce((a,r)=>a+r[1],0)]]:l,col=(a,x)=>{let q=y;pg=p0;a.filter(Boolean).forEach(k=>{if(q+k.h>800){pg++;if(!pages[pg])pages.push([]);q=56}k.draw(x,q,(Wd-30)/2);q+=k.h+18});return[pg,q]};
+  [pg,y]=[col([s.type&&E.ty.length&&hbars('Surgeries by type',few(E.ty,12)),s.inj&&E.ia.length&&table('Injections',[['','Advised','Done'],E.ia],.52),yo],L),col([s.diag&&E.dg.length&&hbars('Surgeries by diagnosis',few(E.dg,12)),s.inj&&E.la.length&&las,vis],L+(Wd+30)/2)].sort((a,b)=>b[0]-a[0]||b[1]-a[1])[0];
+  if(s.note&&nc.length){room(cases.h);cases.draw(L,y);y+=cases.h+18}
+ }
+ const obj=['<</Type/Catalog/Pages 2 0 R>>','',...['Helvetica','Helvetica-Bold'].map(f=>`<</Type/Font/Subtype/Type1/BaseFont/${f}/Encoding/WinAnsiEncoding>>`)],kids=[];
+ pages.forEach((p,i)=>{if(pages.length>1)p.push(`BT /F1 9 Tf ${rgb(MU)} rg ${n(L+Wd-10)} 26 Td (${i+1}) Tj ET`);const c=p.join('\n'),k=obj.length+1;kids.push(k+' 0 R');obj.push(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Resources<</Font<</F1 3 0 R/F2 4 0 R>>>>/Contents ${k+1} 0 R>>`,`<</Length ${c.length}>>\nstream\n${c}\nendstream`)});
+ obj[1]=`<</Type/Pages/Kids[${kids.join(' ')}]/Count ${kids.length}>>`;
+ let f='%PDF-1.4\n';const off=[];obj.forEach((b,i)=>{off.push(f.length);f+=`${i+1} 0 obj\n${b}\nendobj\n`});const xr=f.length;
+ f+=`xref\n0 ${obj.length+1}\n0000000000 65535 f \n${off.map(v=>String(v).padStart(10,'0')+' 00000 n \n').join('')}trailer\n<</Size ${obj.length+1}/Root 1 0 R>>\nstartxref\n${xr}\n%%EOF`;
+ return Uint8Array.from(f,c=>c.charCodeAt(0));
+}
+
+
+// ============ PART 4: logging screens ============
+// start() draws the app inside el. host is supplied by the phone: save, replaceAll, download, check, useCode, goBack ...
+function start(el,host,data,opt){
+opt=opt||{};
+let TODAY=ymdOf(Date.now()),D=fill(data||emptyData());
+const ac=new AbortController(),sig=ac.signal,listen=(t,e,f)=>t.addEventListener(e,f,{signal:sig}),phone=host.mode==='phone';
+if(!document.getElementById('css-app')){const s=document.createElement('style');s.id='css-app';document.head.append(s)}document.getElementById('css-app').textContent=CSS;
+
+const P={
+ back:'<path d="M15 5l-7 7 7 7"/>',right:'<path d="M9 5l7 7-7 7"/>',down:'<path d="M6 9l6 6 6-6"/>',up:'<path d="M12 19V5M6 11l6-6 6 6"/>',menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',
+ patient:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',surgery:'<path d="M4 20l6-6"/><path d="M9 11l9-8c2 3 2 6-1 9l-4 4z"/>',
+ todo:'<path d="M4 6l1.5 1.5L8 5"/><path d="M4 13l1.5 1.5L8 12"/><path d="M12 6.5h8M12 13.5h8M12 20h8M5 20h1"/>',
+ day:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>',
+ workload:'<path d="M5 20v-7M12 20V5M19 20v-10"/>',excellence:'<path d="M12 4l2.5 5.1 5.6.8-4 4 .9 5.6-5-2.7-5 2.7.9-5.6-4-4 5.6-.8z"/>',detail:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+ configure:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',log:'<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>',
+ leave:'<path d="M13 4H6v16h7"/><path d="M10 12h10M16 8l4 4-4 4"/>',check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',plus:'<path d="M12 5v14M5 12h14"/>',minus:'<path d="M5 12h14"/>',close:'<path d="M6 6l12 12M18 6L6 18"/>',
+ share:'<path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 13v7h14v-7"/>',search:'<circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/>',link:'<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1"/><path d="M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>',
+ cal:'<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M4 10h16M8 4v4M16 4v4"/>',refresh:'<path d="M19 12a7 7 0 1 1-2-5l2 2"/><path d="M19 4v5h-5"/>',trash:'<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',clock:'<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>'};
+P.star=P.excellence;
+const ic=(n,s=22,fill='none')=>`<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="flex:none">${P[n]}</svg>`;
+const iris=(s=72)=>`<svg class="iris" aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" fill="#DFECEF" stroke="#1D5C6C" stroke-width="3"/><g stroke="#8FB3BD" stroke-width="1.8" stroke-linecap="round">${Array.from({length:20},(_,i)=>{const a=i*Math.PI/10,r=i%2?17:19;return `<path d="M${(32+Math.cos(a)*r).toFixed(1)} ${(32+Math.sin(a)*r).toFixed(1)}L${(32+Math.cos(a)*23.5).toFixed(1)} ${(32+Math.sin(a)*23.5).toFixed(1)}"/>`}).join('')}</g><g class="pu"><circle cx="32" cy="32" r="11" fill="#17252C"/></g><circle cx="37" cy="27" r="2.6" fill="#fff"/></svg>`;
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let H=[];const on=f=>`data-h="${H.push(f)-1}"`,inp=f=>`data-i="${H.push(f)-1}"`;
+const DN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const dm=d=>{const[y,m,x]=d.split('-');return +x+' '+MN[m-1]+(y===TODAY.slice(0,4)?'':' '+y)},wd=d=>DN[new Date(d+'T12:00').getDay()]+' '+dm(d);
+const digits=(s,n)=>s.replace(/\D/g,'').slice(0,n);
+const pill=(l,o,f,c='')=>`<button type="button" class="pill ${o?'on':''} ${c}" aria-pressed="${!!o}" ${on(f)}>${l}</button>`;
+const seg=(items,cur,f,c='',al)=>`<div class="seg ${c}" role="group"${al?` aria-label="${al}"`:''}>${items.map(x=>{const[l,v,a]=Array.isArray(x)?x:[x,x];return `<button type="button"${a?` aria-label="${a}"`:''} aria-pressed="${cur===v}" ${on(()=>f(v))}>${l}</button>`}).join('')}</div>`;
+const eye=(v,f,need)=>seg([['R','R','Right eye'],['L','L','Left eye'],['B','B','Both eyes']],v,f,'eye'+(need?' need':''),'Eye');
+const lab=(t,x='')=>`<div class="lab"><h2>${t}</h2>${x}</div>`,lk=(t,f)=>`<button type="button" class="lk" ${on(f)}>${t}</button>`;
+const grp=(...x)=>`<section class="grp">${x.join('')}</section>`,box=x=>`<div class="box">${x}</div>`;
+const li=(l,r,s='')=>`<div class="li"><div class="f1"><div>${l}</div>${s?`<div>${s}</div>`:''}</div>${r}</div>`;
+const lib=(l,r,s,f)=>`<button type="button" class="li" ${on(f)}><div class="f1"><div>${l}</div>${s?`<div>${s}</div>`:''}</div><span class="row g6 mu">${r}${ic('right',18)}</span></button>`;
+const step=(v,f,by=1,min=0,c='',n='')=>`<div class="step ${c}"><button type="button" aria-label="${n} less" ${on(()=>f(Math.max(min,+(v-by).toFixed(2))))}>${ic('minus',c?26:18)}</button><b aria-live="polite">${v}</b><button type="button" aria-label="${n} more" ${on(()=>f(+(v+by).toFixed(2)))}>${ic('plus',c?26:18)}</button></div>`;
+const sw=(o,f,l)=>`<button type="button" class="sw" role="switch" aria-label="${esc(l)}" aria-checked="${!!o}" ${on(f)}><i></i></button>`;
+const sel=(v,opts,f,l,c='',st='')=>`<span class="sel ${c}" style="${st}"><select aria-label="${l}" ${inp(e=>f(e.value))}>${opts.map(o=>`<option value="${esc(o)}" ${o===v?'selected':''}>${c==='va'&&o==='Not taken'?'Add':esc(o)}</option>`).join('')}</select>${ic('down',16)}</span>`;
+const date=(v,f,l='Date',max=TODAY)=>`<label class="dt ${v!==TODAY?'past':''}">${ic('cal',18)}<span>${v===TODAY?'Today':dm(v)}</span><input type="date" aria-label="${l}" value="${v}" ${max?`max="${max}"`:''} ${inp(e=>e.value&&f(e.value))}></label>`;
+const nin=(id,v,f,ph='–',w=110,n=4)=>`<input id="${id}" class="in num" style="width:${w}px" inputmode="numeric" autocomplete="off" placeholder="${ph}" value="${esc(v)}" ${inp(e=>f(digits(e.value,n)))}>`;
+const lin=(id,l,x)=>`<label class="li" for="${id}"><span>${l}</span>${x}</label>`;
+const top=(t,s='')=>`<div class="row" style="align-items:flex-start"><div class="f1"><h2 id="dlg" style="font-size:22px;line-height:1.25;font-weight:600;color:var(--ink)">${t}</h2>${s?`<div class="s mu">${s}</div>`:''}</div><button type="button" class="ib" style="background:var(--seg);margin:-6px 0 0" aria-label="Close" ${on(close)}>${ic('close',20)}</button></div>`;
+const sheet=x=>`<div class="scrim" data-scrim><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dlg">${x}</div></div>`;
+
+const KIND={Injections:'inj',Lasers:'las',Surgeries:'sur'},EN={R:'right',L:'left',B:'both eyes'},E1={R:'right eye',L:'left eye',B:'both eyes'};
+// S is what the screen is showing; D (visits, surg, rop, days, kv) is what is stored. DB is another name for D.
+const START={modeless:0};
+const S={wide:false,route:'patient',sheet:null,mode:D.kv.set.mode||'Paying',st:null,q:0,checking:false,v:null,g:null,draft:{},asked:'',
+ d:TODAY,nt:{t:'Free',x:''},r:{per:'This month',xper:'All time',load:null,ready:{},m:5,money:false,yoy:false,mon:false,sal:false,trend:'Utilisation',ck:'Surgeries',cq:'',upd:''},
+ c:{mod:'',kind:'Injections',nw:null,item:'',nof:false,pay:'',free:'',sit:1,start:TODAY,saved:false,...at(D.kv.fair,TODAY),scr:'Workload',s1:'',sm:TODAY.slice(0,7),sed:null,salS:false,bkErr:''}};
+let DB=D,DAYS=D.days,LISTS=D.kv.lists,RU=null;
+const SETK=['pres','fu','po','pod','ig','mi','mr','mg','rd','h1','h2','h3','n1','n2','sal','bkd','late','bkNo'];
+const pullSet=()=>SETK.forEach(k=>S.c[k]=D.kv.set[k]),sync=()=>{SETK.forEach(k=>D.kv.set[k]=S.c[k]);D.kv.set.mode=S.mode};
+pullSet();S.off=D.kv.off;S.hide=D.kv.hide;RU=Rules(D);
+const prNow=n=>D.kv.prices[n]?at(D.kv.prices[n],TODAY):null;
+let ID=0;const nid=()=>'e'+Date.now().toString(36)+(ID++%1296).toString(36).padStart(2,'0')+Math.floor(Math.random()*46656).toString(36).padStart(3,'0');
+const visit=(uhid,date,time,o)=>({id:nid(),uhid,date,time,pay:'Paying',pin:'',inv:[],tr:[],vaR:'Not taken',vaL:'Not taken',ind:false,rop:false,gp:false,drugs:[],note:'',star:false,...o});
+const fmt=n=>Number(n).toLocaleString('en-IN');
+// a day with nothing saved yet starts with the staff numbers of the last saved day before it
+const newDay=d=>{let l='';for(const k in DAYS)if(k<d&&k>l)l=k;const s=DAYS[l]||{mo:5,fe:4};return{op:0,rop:'',tot:'',mo:s.mo,fe:s.fe,emr:'',notes:[],away:[]}};
+const day=d=>DAYS[d]||newDay(d),dayW=d=>DAYS[d]||(DAYS[d]=newDay(d));
+const away=()=>(DAYS[TODAY]||{away:[]}).away.find(x=>x.k==='Left'&&!x.to&&!x.rest)||null;
+const offToday=()=>{const x=DAYS[TODAY];return!!x&&(x.out||x.away.some(a=>a.k==='Whole day'))};
+const isLate=()=>{const n=now24();return DB.visits.length>0&&n>S.c.h3&&n<S.c.h2&&S.c.late!==TODAY&&!RU.visitsOn(TODAY).length&&!(DAYS[TODAY]||{away:[]}).away.length};
+const blankV=(date=TODAY)=>({id:null,uhid:'',date,pay:S.mode,pin:'',inv:[],tr:[],vaR:'Not taken',vaL:'Not taken',ind:false,rop:false,gp:false,re:false,drugs:[],note:'',star:false,more:false,all:false,ok:'',t0:0});
+const blankG=(rop,date=TODAY)=>({id:null,rop:!!rop,uhid:'',date,pay:S.mode,pin:'',type:'',drug:'',n:1,eye:'',dx:'',note:'',star:false,oth:'',amt:'',ok:'',t0:0});
+S.v=blankV();S.g=blankG();
+
+const shown=k=>LISTS[k].filter(x=>!S.off[k+x]);
+const up=(o,x)=>{Object.assign(o,x);render()};
+// ---- saving: the form clears at once, saving goes on behind it. One job() is one all-or-nothing write to the phone. ----
+const TOUCH=new Set(),touch=id=>TOUCH.add(id),SNAP={visits:new Map(),surg:new Map(),rop:new Map(),days:new Map(),kv:new Map()},KVK=['lists','off','hide','prices','fair','set'];
+const strip=x=>JSON.stringify(x,(k,v)=>k==='now'?undefined:v);
+const RECENT=()=>addD(TODAY,-60),eachSmall=f=>{const r=RECENT();DB.visits.forEach(x=>x.date>=r&&f('visits',x.id,x));DB.surg.forEach(x=>f('surg',x.id,x));DB.rop.forEach(x=>f('rop',x.id,x));for(const d in DAYS)f('days',d,DAYS[d]);KVK.forEach(k=>f('kv',k,D.kv[k]))};
+const snapAll=()=>{for(const s in SNAP)SNAP[s].clear();TOUCH.clear();eachSmall((s,k,x)=>SNAP[s].set(k,strip(x)))};
+snapAll();
+let CHAIN=Promise.resolve();
+function changes(){const out=[],had={surg:new Set(),rop:new Set(),days:new Set(),visits:new Set()};sync();
+ const put=(s,k,x)=>{const j=strip(x);if(SNAP[s].get(k)!==j)out.push({s,k,v:JSON.parse(j),j});if(had[s])had[s].add(k)};
+ eachSmall(put);
+ if(TOUCH.size)DB.visits.forEach(x=>{if(TOUCH.has(x.id)&&!had.visits.has(x.id))put('visits',x.id,x)});
+ TOUCH.forEach(k=>{if(!had.visits.has(k)&&!had.surg.has(k)&&!had.rop.has(k))out.push({s:'visits',k,v:null})});
+ for(const s of['visits','surg','rop','days'])for(const k of SNAP[s].keys())if(!had[s].has(k)&&!out.some(c=>c.s===s&&c.k===k)&&(s!=='visits'||!DB.visits.some(x=>x.id===k)))out.push({s,k,v:null});
+ return out}
+const flush=()=>{if(S.view||host.mode==='laptop')return Promise.resolve();const p=CHAIN.then(()=>{const c=changes(),t=[...TOUCH];TOUCH.clear();if(!c.length)return;return host.save(c.map(({s,k,v})=>({s,k,v}))).then(()=>{c.forEach(x=>x.v===null?SNAP[x.s].delete(x.k):SNAP[x.s].set(x.k,x.j))},e=>{t.forEach(k=>TOUCH.add(k));throw e})});CHAIN=p.catch(()=>{});return p};
+let T0,T5;const say=(k,t,undo)=>{clearTimeout(T0);S.st={k,t,undo};if(k==='saved')T0=setTimeout(()=>{S.st=null;render()},undo?6000:3000);render()};
+const attempt=(done,undo)=>{clearTimeout(T5);T5=setTimeout(()=>say('saving','Saving'),300);flush().then(()=>{clearTimeout(T5);S.q=0;say('saved',done,undo)},e=>{clearTimeout(T5);S.err=String(e&&e.message||e);say('fail',(S.q>1?S.q+' changes not saved':'Not saved')+', tap to retry')})};
+const job=(done,undo)=>{if(S.view)return;relink();S.q++;S.last={done,undo};render();attempt(done,undo)};
+const retry=()=>attempt(S.last.done,S.last.undo);
+const quiet=()=>{relink();render();flush().catch(()=>{S.q++;S.last={done:'Saved'};say('fail','Not saved, tap to retry')})};
+
+const statbar=()=>S.st?`<div class="stat ${S.st.k}" role="status">${S.st.k==='saving'?iris(22):S.st.k==='saved'?ic('check',18):''}${S.st.k==='fail'?`<button type="button" class="b" style="min-height:44px" ${on(retry)}>${S.st.t}</button>`:`<span>${S.st.t}</span>`}${S.st.k==='saved'&&S.st.undo?lk('Undo',()=>{const u=S.st.undo;S.st=null;u();job('Undone')}):''}</div>`:'';
+// ---- records ----
+const seen=d=>RU.dayStat(d).seen;
+const hist=u=>{const o=RU.of(u),m=k=>x=>({k,x});return[...o.v.map(m('v')),...o.s.map(m('s')),...o.r.map(m('r'))].sort((a,b)=>b.x.date.localeCompare(a.x.date)||(b.x.ts||0)-(a.x.ts||0))};
+const trT=t=>t.name+(t.eye?' '+t.eye:'');
+const recT=({k,x})=>k==='v'?[x.post?'Post-op visit':'',...x.inv,...x.tr.map(t=>trT(t)+(t.done?', done':', advised')),x.rop?'ROP baby':'',x.gp?'Gp':'',x.reLog&&x.reLog.length?(x.reLog.length>1?x.reLog.length+' re-exams':'Re-exam'):''].filter(Boolean).join(' · ')||'No details':k==='s'?[x.type+' '+x.eye,x.dx].filter(Boolean).join(' · '):x.drug+' '+x.eye+(x.drug==='PRP laser'?' · '+x.n+(x.n>1?' sittings':' sitting'):'');
+const KN={v:'OPD visit',s:'Surgery',r:'ROP treatment'};
+const advice=(u,d,kinds)=>RU.of(u).v.filter(v=>v.date<=d).flatMap(v=>v.tr.filter(t=>!t.done&&!RU.LINK.has(t)&&kinds.includes(t.k)).map(t=>({v,t})));
+const find=q=>{const m={};[...DB.visits,...DB.surg,...DB.rop].forEach(x=>{if(x.uhid.includes(q)&&(!m[x.uhid]||m[x.uhid].date<x.date))m[x.uhid]=x});return Object.values(m).sort((a,b)=>(b.uhid.endsWith(q)-a.uhid.endsWith(q))||b.date.localeCompare(a.date))};
+const fresh=f=>f.id?false:!!(f.uhid||f.dx||f.type||f.drug||(f.tr&&f.tr.length)||(f.inv&&f.inv.length));
+let T1;const typeU=(f,x)=>{f.uhid=digits(x,10);f.ok='';clearTimeout(T1);S.checking=f.uhid.length>3;render();if(f.uhid.length===10)f.t0=f.t0||Date.now();else f.t0=0;if(S.checking)T1=setTimeout(()=>{S.checking=false;if(f.uhid.length===10&&hist(f.uhid).length)choose(f,f.uhid);render()},250)};
+const choose=(f,u)=>{clearTimeout(T1);S.checking=false;const h=hist(u),l=h[0];f.uhid=u;f.ok=u;f.t0=f.t0||Date.now();if(!f.pin)f.pin=(h.find(x=>x.x.pin)||{x:{}}).x.pin||'';
+ if(f===S.v);
+ else if(!f.rop){const a=advice(u,f.date,['Surgeries'])[0];if(a&&!f.type){f.type=a.t.name;f.eye=a.t.eye}}
+ else{const a=advice(u,f.date,['Injections','Lasers'])[0];if(a&&!f.drug){const n=a.t.k==='Lasers'?'PRP laser':a.t.name;if(LISTS['ROP treatments'].includes(n)){f.drug=n;f.eye=a.t.eye}}}
+ render()};
+const edit=(k,x)=>{const key=k==='v'?'v':'g',f=S[key];if(!f.id)S.draft[key]=f;
+ if(k==='v')S.v={...blankV(),...JSON.parse(JSON.stringify(x)),ok:x.uhid,t0:Date.now(),more:!!(x.note||x.drugs.length||(x.reLog&&x.reLog.length))};
+ else S.g={...blankG(k==='r'),...JSON.parse(JSON.stringify(x)),rop:k==='r',ok:x.uhid};
+ S.st=null;go(k==='v'?'patient':'surgery')};
+const leaveEdit=key=>{const f=S[key];S[key]=S.draft[key]||(key==='v'?blankV():blankG(f.rop));delete S.draft[key]};
+const relink=()=>{sync();RU=Rules(D)};
+// ---- shared parts of the two forms ----
+const kebab=()=>S.wide||S.view?'':`<button type="button" class="ib" aria-label="Menu" ${on(()=>open({t:'menu'}))}>${ic('menu',24)}</button>`;
+const doneOn=(t,from,x)=>{t.dd=x<from?from:x};
+const markDone=x=>{x.t.done=!x.t.done;x.t.now=x.t.done;x.t.dd=x.t.done?TODAY:'';touch(x.v.id);job(x.t.done?'Marked done':'Changed back',()=>{x.t.done=!x.t.done;x.t.now=x.t.done;x.t.dd=x.t.done?TODAY:'';touch(x.v.id)})};
+const doneDate=x=>date(x.t.dd||TODAY,d=>{doneOn(x.t,x.v.date,d);touch(x.v.id);job('Date changed')},'Date it was done').replace('class="dt past','class="dt').replace('class="dt','style="min-height:36px" class="dt');
+const advTile=x=>x.t.done?`<div class="tip"><span>${esc(x.t.name)}, ${EN[x.t.eye]}, done</span>${doneDate(x)}</div>`:`<button type="button" class="tip" ${on(()=>markDone(x))}><span>${esc(x.t.name)}, ${EN[x.t.eye]}, advised</span>Mark done</button>`;
+const uhidCard=(f,key)=>{const h=f.ok?hist(f.uhid).filter(r=>r.x.id!==f.id):[],m=!f.id&&!f.ok&&f.uhid.length>3&&!S.checking?find(f.uhid):[],full=f.uhid.length===10;
+ const vis=h.filter(r=>r.k==='v').length,su=h.length-vis,today=f.id||key==='g'?null:h.find(r=>r.k==='v'&&r.x.date===f.date);
+ const hint=f.id?'':S.checking?'Checking…':f.ok?'Last here '+dm((h[0]||{x:f}).x.date):full?'New patient':f.uhid?f.uhid.length+' of 10 digits':'';
+ return `<section class="card" style="gap:8px;padding-bottom:10px"><div class="row g8" style="justify-content:space-between">${seg(['Free','Paying'],f.pay,x=>{f.pay=x;if(!f.id)S.mode=x;S.v.id||(S.v.pay=S.mode);S.g.id||(S.g.pay=S.mode);render()},'',"Hospital type, stays until changed").replace('class="seg ','style="flex:0 1 190px" class="seg ')}${date(f.date,x=>up(f,{date:x}),key==='v'?'Visit date':'Date of surgery')}</div>
+ <div class="row" style="align-items:flex-end"><label class="fld f1" for="uhid"><span>UHID<span class="${f.ok?'ac':''}" aria-live="polite">${hint}</span></span><input id="uhid" class="num" style="font-size:27px;letter-spacing:.02em" inputmode="numeric" autocomplete="off" placeholder="Any 4 digits" value="${f.uhid}" ${f.id?'readonly':''} ${inp(e=>typeU(f,e.value))}></label><label class="fld" style="width:64px" for="pin"><span>PIN</span><input id="pin" class="num" inputmode="numeric" autocomplete="off" placeholder="–" value="${esc(f.pin)}" ${inp(e=>up(f,{pin:digits(e.value,8)}))}></label></div>
+ ${m.length?`<div class="drop">${m.slice(0,5).map(x=>`<button type="button" class="li" ${on(()=>choose(f,x.uhid))}><div class="f1"><div class="num b">${x.uhid.replace(f.uhid,`<span class="ac">${f.uhid}</span>`)}</div><div>${dm(x.date)}${x.dx?' · '+x.dx:''}</div></div><span class="mu">${ic('right',18)}</span></button>`).join('')}${m.length>5?`<div class="li s mu">${m.length-5} more. Type another digit.</div>`:''}</div>`:''}
+ ${!m.length&&!f.ok&&!f.id&&!S.checking&&f.uhid.length>3&&!full?`<div class="s mu">No match yet. Type all 10 digits for a new patient.</div>`:''}
+ ${h.length?`<div class="drop"><button type="button" class="li s" style="min-height:44px;color:var(--a);font-weight:600" ${on(()=>open({t:'hist',u:f.uhid}))}><span>${[vis&&vis+' earlier visit'+(vis>1?'s':''),su&&su+(su>1?' operations':' operation')].filter(Boolean).join(' · ')}</span>${ic('right',18)}</button></div>`:''}</section>
+ ${today?`<button type="button" class="note i" style="text-align:left;width:100%" ${on(()=>edit('v',today.x))}>${ic('clock',20)}<span><b class="b">Already saved ${f.date===TODAY?'today at '+today.x.time:'on '+dm(f.date)}.</b> Open that entry</span></button>`:''}`};
+const saveBar=(f,miss,parts,label,f1)=>`<div class="save"><div class="in2"><div class="row g8"><p class="f1 s ${miss&&f.uhid?'amb':'mu'}" aria-live="polite" style="line-height:1.35">${esc(miss||parts.filter(Boolean).join(' · '))}</p>${f.rop&&f===S.g?'':`<button type="button" class="ib" style="width:48px;height:48px;background:${f.star?'var(--t)':'var(--g)'};color:${f.star?'var(--a)':'var(--mu)'}" aria-label="Notable case" aria-pressed="${f.star}" ${on(()=>up(f,{star:!f.star}))}>${ic('star',22,f.star?'currentColor':'none')}</button>`}<button type="button" class="pri" ${on(()=>{if(miss){say('saved',miss);return}f1()})}>${label}</button></div></div></div>`;
+const editNote=(key,what)=>{const f=S[key];return `<div class="note i" style="align-items:center;padding:6px 8px 6px 16px"><span class="f1"><b class="b">Saved ${what}</b>, ${dm(f.date)}</span><button type="button" class="ib" aria-label="Delete this entry" ${on(()=>open({t:'del',key}))}>${ic('trash',20)}</button><button type="button" class="pill act" ${on(()=>{leaveEdit(key);render()})}>Cancel</button></div>`};
+const pickRow=(l,v,f)=>`<button type="button" class="li" ${on(f)}><span class="mu">${l}</span><span class="row g6"><span class="${v?'b':'mu'}">${v?esc(v):'Choose'}</span><span class="mu">${ic('right',18)}</span></span></button>`;
+// ---- Patient visit ----
+function viewPatient(){const f=S.v,n=seen(f.date);
+ const prev=f.ok&&!f.id?RU.of(f.uhid).v.filter(v=>v.date<f.date).sort((a,b)=>b.date.localeCompare(a.date)):[];
+ const op=f.ok&&!f.id?RU.of(f.uhid).s.filter(x=>x.date<f.date).map(x=>{const b=prev.find(v=>v.date<=x.date)||{};return{v:{id:x.id,date:x.date,vaR:b.vaR||'Not taken',vaL:b.vaL||'Not taken'},t:{name:x.type,eye:x.eye,get res(){return x.res},set res(r){x.res=r}}}}):[];
+ const rl=[...prev.flatMap(v=>v.tr.filter(t=>t.done&&!t.now).map(t=>({v,t}))),...op].sort((a,b)=>b.v.date.localeCompare(a.v.date)),rs=rl.find(x=>!x.t.res)||rl[0],ads=prev.flatMap(v=>v.tr.filter(t=>(!t.done||t.now)&&!RU.LINK.has(t)).map(t=>({v,t}))),adN=ads.filter(x=>!x.t.done).length;
+ const noEye=f.tr.find(t=>!t.eye),miss=!f.uhid?'Enter the UHID':f.uhid.length<10?(f.uhid.length>3&&!S.checking&&find(f.uhid).length?'Pick a match, or type all 10 digits':'UHID needs 10 digits'):noEye?'Choose an eye for '+noEye.name:'';
+ const parts=[f.pay,...f.inv,...f.tr.map(t=>t.name+' '+EN[t.eye]+(t.done?', done':'')),f.ind&&'Indentation',f.rop&&'ROP baby',f.re&&'Re-exam',f.gp&&'Gp issued',...f.drugs];
+ const inv=shown('Investigations'),hd=`<header class="hd">${kebab()}<div class="f1"><h1>${f.id?'Edit visit':'New patient'}</h1><button type="button" class="sub" ${on(()=>open({t:'day',d:f.date}))}>${f.date===TODAY?'Today':dm(f.date)} · ${n} seen${ic('right',14)}</button></div><button type="button" class="pill ${away()?'tint':'act'}" style="padding:0 14px" ${on(()=>open({t:away()?'back':'leave',r:shown('Away reasons')[0]||'Other',a:'',b:''}))}>${ic('leave',18)}${away()?'I’m back':'I’m leaving'}</button></header>`;
+ const a=(f.id?'':topLine(f))+uhidCard(f,'v')+(rs||ads.length?`<div class="t2">${rs?`<button type="button" class="tip" ${on(()=>open({t:'result',v:rs.v,tr:rs.t,...(rs.t.res||{va:f['va'+(rs.t.eye==='L'?'L':'R')],c:'None',re:'No'})}))}><span>Last ${esc(rs.t.name)}</span>${rs.t.res?'Result added':'Add result'}</button>`:''}${ads.length>2?`<button type="button" class="tip" ${on(()=>open({t:'adv',l:ads}))}><span>${ads.length} treatments advised</span>${adN===ads.length?'Mark done':adN?adN+' left to mark':'All done'}</button>`:ads.map(advTile).join('')}</div>`:'')
+ +grp(lab('Investigations',inv.length>5?lk(f.all?'Fewer':'All',()=>up(f,{all:!f.all})):''),`<div class="pills">${inv.filter((x,i)=>f.all||i<4||f.inv.includes(x)).map(x=>pill(x,f.inv.includes(x),()=>up(f,{inv:tog(f.inv,x)}))).join('')}</div>`);
+ const b=(!f.tr.length&&!f.inv.length?grp(lab('Presets'),`<div class="pills">${S.c.pres.map(p=>pill(esc(p.n),0,()=>{p.inv.forEach(x=>f.inv.includes(x)||f.inv.push(x));p.tr.forEach(t=>f.tr.some(y=>y.name===t.name)||f.tr.push({...t}));p.drugs.forEach(x=>f.drugs.includes(x)||f.drugs.push(x));if(p.gp)f.gp=true;render()})).join('')}</div>`):'')
+ +grp(lab('Treatment'),`<div class="t3">${Object.keys(KIND).map(k=>{const t=f.tr.filter(x=>x.k===k);return `<button type="button" class="tb ${t.length?'on':''}" ${on(()=>open({t:'treat',k}))}><b>${k==='Surgeries'?'Surgery':k}</b>${t.length?t.map(x=>`<span class="${x.eye?'':'amb b'}">${esc(x.name)} ${x.eye?'<b style="display:inline">'+x.eye+'</b>':'· eye?'}${x.done?' · done':''}</span>`).join(''):`<span class="mu">Add</span>`}</button>`}).join('')}</div>`,
+ f.tr.length?`<div class="t2">${['R','L'].map(e=>`<div class="row g8" style="background:var(--w);border-radius:22px;padding-left:16px"><span class="s mu" style="white-space:nowrap">Vision <b class="b" style="color:var(--ink)">${e}</b></span>${sel(f['va'+e],VA,x=>up(f,{['va'+e]:x}),(e==='R'?'Right':'Left')+' eye vision, today','va','flex:1;min-width:0')}</div>`).join('')}</div>`:'')
+ +grp(`<div class="pills">${pill('Indentation',f.ind,()=>up(f,{ind:!f.ind}))}${pill('Gp issued',f.gp,()=>up(f,{gp:!f.gp}))}${pill('ROP baby',f.rop,()=>up(f,{rop:!f.rop}))}${pill(f.more?'Less':'More',0,()=>up(f,{more:!f.more}),'act')}</div>`,
+ f.more?`<div class="card"><div class="li" style="min-height:44px;padding:0"><div class="f1"><div>${f.id?'Add a re-exam':'Re-exam'}</div>${(f.reLog||[]).length?`<div>${f.reLog.length} recorded ${lk('Remove last',()=>{f.reLog=f.reLog.slice(0,-1);render()})}</div>`:''}</div>${sw(f.re,()=>up(f,{re:!f.re}),'Re-exam')}</div>${lab('Drugs')}<div class="pills">${shown('Drugs').map(x=>`${pill(x,f.drugs.includes(x),()=>up(f,{drugs:tog(f.drugs,x)}))}`).join('').replace(/class="pill  "/g,'class="pill " style="background:var(--g)"')}</div><label class="fld" for="vn"><span>Note</span><input id="vn" autocomplete="off" placeholder="Anything to remember" value="${esc(f.note)}" ${inp(e=>up(f,{note:e.value}))}></label>${preOf(f)?`<div class="li" style="min-height:44px;padding:6px 0 0"><span class="mu">Use these choices again</span>${lk('Save as preset',()=>open({t:'preset',n:preOf(f)}))}</div>`:''}</div>`:'');
+ const save=saveBar(f,miss,parts,f.id?'Update':'Save and next',saveV);
+ const nb=f.id?editNote('v','visit'):'';
+ return{body:hd+nb+(S.wide?`<div class="two"><div class="col">${a}</div><div class="col">${b}${save}</div></div>`:a+b),foot:S.wide?'':save}}
+const preOf=f=>[...f.inv,...f.tr.map(trT),...f.drugs,f.gp&&'Gp'].filter(Boolean).join(' + ');
+const tog=(l,x)=>l.includes(x)?l.filter(y=>y!==x):[...l,x];
+function saveV(){const f=S.v,{more,all,ok,t0,re,...x}=f,now=Date.now(),sec=t0?Math.round((now-t0)/1000):null;
+ if(f.id){const i=DB.visits.findIndex(v=>v.id===f.id),old=DB.visits[i],tm=x.date===ymdOf(now)&&t0;if(re)x.reLog=[...(x.reLog||[]),tm?{t:t0,x:sec}:{t:null,x:null}];DB.visits[i]=x;touch(x.id);leaveEdit('v');job('Updated',()=>{DB.visits[DB.visits.findIndex(v=>v.id===x.id)]=old;touch(x.id)})}
+ else{const n=new Date();x.id=nid();x.time=String(n.getHours()).padStart(2,'0')+':'+String(n.getMinutes()).padStart(2,'0');x.ts=now;if(x.date===ymdOf(now)&&t0){x.startAt=t0;x.sec=sec}if(re)x.reLog=[{t:null,x:null}];DB.visits.push(x);touch(x.id);S.v=blankV(f.date);relink();job('Saved. Ready for patient '+(seen(f.date)+1),()=>{DB.visits=DB.visits.filter(v=>v.id!==x.id);touch(x.id);if(!fresh(S.v)&&!S.v.id)S.v=f})}
+ toTop()}
+// ---- Surgery and ROP treatment ----
+function viewSurgery(){const f=S.g,what=f.rop?f.drug:f.type;
+ const adv=f.ok&&!f.id?advice(f.uhid,f.date,f.rop?['Injections','Lasers']:['Surgeries']):[],same=f.ok&&!f.rop?RU.of(f.uhid).s.find(x=>x.date===f.date&&x.id!==f.id):null;
+ const miss=!f.uhid?'Enter the UHID':f.uhid.length<10?(f.uhid.length>3&&!S.checking&&find(f.uhid).length?'Pick a match, or type all 10 digits':'UHID needs 10 digits'):!what?'Choose the '+(f.rop?'treatment':'surgery'):!f.eye?'Choose an eye':!f.rop&&!f.dx?'Choose a diagnosis':'';
+ const hd=`<header class="hd">${kebab()}<div class="f1"><h1 ${S.wide?'':'style="font-size:20px"'}>${f.id?'Edit ':'New '}${f.rop?'ROP treatment':'surgery'}</h1><button type="button" class="sub" ${on(()=>open({t:'cases',rop:f.rop}))}>${f.rop?'Recent treatments':'Recent surgeries'}${ic('right',14)}</button></div>${f.id?'':`<button type="button" class="pill act" style="padding:0 12px 0 14px;gap:4px" ${on(()=>{const d=S.g;S.g=S.draft.other||blankG(!f.rop);S.draft.other=d;render()})}>${f.rop?'Surgery':'ROP treatment'}${ic('right',16)}</button>`}</header>`;
+ const a=(f.id||f.rop?'':lineBtn('back2',notBack()))+uhidCard(f,'g')+(adv.length?`<div class="note" role="status">${ic('link',20)}<span>${adv.map(x=>`<b class="b">${dm(x.v.date)}: ${esc(trT(x.t))} advised.</b>`).join(' ')} Saving links ${adv.length>1?'them':'it'}, so nothing is counted twice.</span></div>`:'')+(same?`<div class="note" role="status">${ic('clock',20)}<span><b class="b">${esc(same.type)} ${same.eye} is already saved for this date.</b></span></div>`:'');
+ const b=box((f.rop?pickRow('Treatment',f.drug,()=>open({t:'pick',l:'ROP treatment',k:'ROP treatments',f,p:'drug'})):pickRow('Surgery',f.type,()=>open({t:'pick',l:'Surgery',k:'Surgeries',f,p:'type'})))
+  +(f.drug==='PRP laser'&&f.rop?`<div class="li"><span class="mu">Sittings</span>${step(f.n,x=>up(f,{n:x}),1,1,'','Sittings')}</div>`:'')
+  +`<div class="li"><span class="mu">Eye</span>${eye(f.eye,x=>up(f,{eye:x}))}</div>`
+  +(f.rop?'':pickRow('Diagnosis',f.dx,()=>open({t:'pick',l:'Diagnosis',k:'Surgery diagnoses',f,p:'dx'})))
+  +(f.type==='Others'&&!f.rop?`<label class="li" for="oth"><span class="mu">Which surgery</span><input id="oth" class="in l f1" autocomplete="off" placeholder="Details" value="${esc(f.oth)}" ${inp(e=>up(f,{oth:e.value}))}></label>`+lin('oa','<span class="mu">Amount, ₹</span>',nin('oa',f.amt,x=>up(f,{amt:x}),'–',110,7)):'')
+  +`<label class="li" for="gn"><span class="mu">Note</span><input id="gn" class="f1" style="height:44px;text-align:right" autocomplete="off" placeholder="Optional" value="${esc(f.note)}" ${inp(e=>up(f,{note:e.value}))}></label>`);
+ const save=saveBar(f,miss,[f.pay,what+' '+(EN[f.eye]||''),f.rop?'':f.dx],f.id?'Update':'Save and next',saveG);
+ const nb=f.id?editNote('g',f.rop?'ROP treatment':'surgery'):'';
+ return{body:hd+nb+(S.wide?`<div class="two"><div class="col">${a}</div><div class="col">${b}${save}</div></div>`:a+b),foot:S.wide?'':save}}
+function saveG(){const f=S.g,{ok,rop,t0,...x}=f,T=rop?'rop':'surg';
+ if(f.id){const i=DB[T].findIndex(v=>v.id===f.id),old=DB[T][i];DB[T][i]=x;leaveEdit('g');job('Updated',()=>{DB[T][DB[T].findIndex(v=>v.id===x.id)]=old})}
+ else{x.id=nid();x.ts=Date.now();DB[T].push(x);S.g=blankG(rop,f.date);job('Saved. Ready for the next one',()=>{DB[T]=DB[T].filter(v=>v.id!==x.id);if(!fresh(S.g)&&!S.g.id)S.g=f})}
+ toTop()}
+function delRec(key){const f=S[key],T=key==='v'?'visits':f.rop?'rop':'surg',i=DB[T].findIndex(x=>x.id===f.id),old=DB[T][i];DB[T].splice(i,1);touch(old.id);leaveEdit(key);close();job('Deleted',()=>{DB[T].splice(i,0,old);touch(old.id)});toTop()}
+// ---- the two lists after surgery ----
+const ago=d=>Math.round((new Date(TODAY+'T12:00')-new Date(d+'T12:00'))/864e5),due=s=>TODAY>moveM(s.date,S.c.fu);
+const postL=()=>offToday()?[]:DB.surg.filter(s=>!s.stop&&ago(s.date)>0&&ago(s.date)<=S.c.po&&!RU.of(s.uhid).v.some(v=>v.date===TODAY)).sort((a,b)=>b.date.localeCompare(a.date));
+const notBack=()=>DB.surg.filter(s=>!s.chk&&due(s)&&!RU.of(s.uhid).v.some(v=>!v.post&&v.date>addD(s.date,S.c.pod))&&!RU.of(s.uhid).s.some(z=>z.date>s.date)).sort((a,b)=>b.date.localeCompare(a.date));
+const lineBtn=(t,n)=>n.length?`<button type="button" class="note i b" style="align-items:center;width:100%;min-height:48px;padding:10px 16px;text-align:left" ${on(()=>open({t,l:n,did:{}}))}><span class="f1">${t==='post'?`${n.length} post-op patient${n.length>1?'s':''} to see today`:`${n.length} ${n.length>1?'patients':'patient'} not back since surgery`}</span>${ic('right',18)}</button>`:'';
+const daysTo=d=>d?ago(d):999,bkText=()=>S.c.bkd?(ago(S.c.bkd)?ago(S.c.bkd)+(ago(S.c.bkd)>1?' days ago':' day ago'):'today'):'never';
+const bkDue=()=>S.c.rd>0&&daysTo(S.c.bkd||RU.first||TODAY)>=S.c.rd; // never backed up: count from the first entry
+const ask=(q,s,no,yes)=>`<div class="note i" role="status" style="flex-direction:column;align-items:stretch;gap:10px;padding:14px 16px"><div><b class="b">${q}</b>${s?`<div class="s">${s}</div>`:''}</div><div class="t2">${[no,yes].map(([l,f],i)=>`<button type="button" class="pill ${i?'fill':''}" style="justify-content:center" ${on(f)}>${l}</button>`).join('')}</div></div>`;
+// one line at a time at the top of the patient form
+const topLine=f=>{const p=postL();
+ if(isLate())return ask('Did you start late today?','',['No',()=>{S.c.late=TODAY;quiet()}],['Yes',()=>{S.c.late=TODAY;quiet();S.d=TODAY;go('day',{t:'aw',i:-1,x:{k:'Late',r:shown('Away reasons')[0]||'Other',f:S.c.h1,to:now24(),a:'0',b:'',n:''},dt:TODAY})}]);
+ const aw=away();if(aw&&S.asked!==aw.f&&fresh(f))return ask('Are you back?','You are still marked away for '+esc(aw.r)+', since '+aw.f+'.',['Still away',()=>{S.asked=aw.f;render()}],['I’m back',()=>open({t:'back',b:''})]);
+ if(p.length)return lineBtn('post',p);
+ return bkDue()&&S.c.bkNo!==TODAY&&DB.visits.length?`<div class="note i" style="align-items:center;padding:4px 4px 4px 16px"><button type="button" class="f1 b" style="text-align:left;min-height:44px" ${on(()=>go('configure/backup'))}>${S.c.bkd?'Last backup was '+bkText():'No backup yet'}</button><button type="button" class="pill act" ${on(()=>go('configure/backup'))}>Back up</button><button type="button" class="ib" aria-label="Hide until tomorrow" ${on(()=>{S.c.bkNo=TODAY;quiet()})}>${ic('close',18)}</button></div>`:''};
+const didRow=(s,x,t)=>`<span class="row g8 s mu" role="status">${ic('check',18)}<span class="f1">${t}</span>${lk('Undo',()=>{s.did[x.id].undo();delete s.did[x.id];job('Changed back')})}</span>`;
+// ---- My day ----
+let T2;const auto=()=>{relink();render();clearTimeout(T2);T2=setTimeout(()=>{T2=0;job('Saved')},700)};
+const fixes=()=>{const o=[];for(let i=0;i<60;i++){const d=addD(TODAY,-i);if(!RU.first||d<RU.first)break;const D=DAYS[d]||{away:[],tot:''};if(D.out||D.away.some(x=>x.k==='Whole day'))continue;const w=D.away.filter(x=>x.k!=='Whole day'),op=DB.surg.some(s=>s.date===d);
+ const y=op&&!D.away.length?'Surgery logged, but no time away':i&&w.some(x=>x.f&&!x.to&&!x.rest)?'No return time':RU.dayShare(d,1).why==='check'?'Away totals are more than the day’s total':w.some(x=>x.a===''||(x.b===''&&!x.rest&&(x.to||i)))?'OPD totals missing for time away':i&&D.tot===''&&seen(d)?'Total OPD missing':'';if(y)o.push([d,y])}return o};
+const missed=(x,d)=>{const e=x.rest?d.tot:x.b;return x.a!==''&&e!==''?Math.max(0,e-x.a):null};
+const awT=(x,d)=>{const m=missed(x,d);return x.k==='Whole day'?'Whole day':(x.f||'Start missing')+(x.rest?', rest of the day':x.to?' to '+x.to:', not back yet')+' · '+(m===null?'totals missing':m+' patients missed')};
+function viewDay(){const d=day(S.d),past=S.d!==TODAY,n=seen(S.d),t=+d.tot,sh=RU.dayShare(S.d,n),here=S.d,keep=()=>{DAYS[here]=d},put=k=>x=>{d[k]=x;keep();auto()};
+ const nav=`<header class="hd">${kebab()}<div class="f1"><h1>My day</h1><span class="sub">${n} seen</span></div><button type="button" class="ib mu" aria-label="Day before" ${on(()=>up(S,{d:addD(S.d,-1)}))}>${ic('back',20)}</button>${date(S.d,x=>up(S,{d:x}),'Day').replace('class="dt','style="background:'+(past?'var(--ab)':'var(--w)')+'" class="dt')}<button type="button" class="ib mu" aria-label="Day after" ${past?'':'disabled style="opacity:.3"'} ${on(()=>up(S,{d:addD(S.d,1)}))}>${ic('right',20)}</button></header>`;
+ const op=`<section class="card" style="padding:20px 16px 24px;gap:16px"><h2 class="big" style="text-align:center">Opinions to fellows</h2>${step(d.op,put('op'),1,0,'xl','Opinions')}</section>`;
+ const end=grp(lab('End of day'),box(lin('tot','Total OPD, all doctors',nin('tot',d.tot,put('tot')))+`<div class="li"><span>Medical officers, with me</span>${step(d.mo,put('mo'),1,1,'','Medical officers')}</div><div class="li"><span>Fellows</span>${step(d.fe,put('fe'),1,0,'','Fellows')}</div><p class="note i b" style="margin:4px 0 12px;padding:12px 14px" aria-live="polite">${d.out?'This day is left out of your figures.':sh.ok?`You saw ${n}. Fair share is ${Math.round(sh.exp)}.`:sh.why==='away'?'You were away. This day is not counted.':sh.why==='missing'?'Add the missing totals for time away to see your fair share.':sh.why==='check'?'The totals for time away add up to more than the day’s total. Please check them.':'Add the total to see your fair share.'}</p>`));
+ const opt=grp(lab('Optional'),box(lin('ro','ROP telescreening cases',nin('ro',d.rop,put('rop'),'0'))+lin('emr','EMR count',nin('emr',d.emr,put('emr')))));
+ const notes=grp(lab('Daily notes'),box(d.notes.map((x,i)=>`<div class="li"><div class="f1"><div>${x.x?esc(x.x):x.t}</div>${x.x&&x.t?`<div>${x.t}</div>`:''}</div><button type="button" class="ib mu" style="margin-right:-12px" aria-label="Delete note" ${on(()=>{const o=d.notes[i];d.notes.splice(i,1);keep();job('Note deleted',()=>d.notes.splice(i,0,o))})}>${ic('trash',18)}</button></div>`).join('')
+  +`<div class="li" style="flex-direction:column;align-items:stretch;padding:12px 0;gap:10px">${seg(['Free',['Paying new','Paying new'],['Paying review','Paying review']],S.nt.t,x=>up(S.nt,{t:S.nt.t===x?'':x}),'','Note type').replace(/<button/g,'<button style="padding:0 4px"')}<div class="row g8"><input id="nt" class="in l f1" autocomplete="off" aria-label="Note" placeholder="Note, optional" value="${esc(S.nt.x)}" ${inp(e=>up(S.nt,{x:e.value}))}><button type="button" class="pill tint" ${on(()=>{if(!S.nt.t&&!S.nt.x.trim())return;d.notes.push({t:S.nt.t,x:S.nt.x.trim()});keep();S.nt.x='';job('Note added')})}>Add</button></div></div>`));
+ const aw=grp(lab('Time away',lk('Add',()=>open({t:'aw',i:-1,x:{k:'Left',r:'OT',f:'',to:'',a:'',b:'',n:''}}))),box(d.away.length?d.away.map((x,i)=>{const ok=x.k==='Whole day'||missed(x,d)!==null;return `<button type="button" class="li" ${on(()=>open({t:'aw',i,x:{k:'Left',...x}}))}><div class="f1"><div>${x.k==='Late'?'Started late':esc(x.r)}</div><div class="${ok?'':'amb'}">${awT(x,d)}</div>${x.n?`<div>${esc(x.n)}</div>`:''}</div><span class="mu">${ic('right',18)}</span></button>`}).join(''):'<div class="li mu">None</div>')+'').replace(/<\/div><\/section>$/,`<div class="li"><span>Leave this day out of my figures</span>${sw(d.out,()=>{d.out=!d.out;keep();auto()},'Leave this day out of my figures')}</div></div></section>`);
+ const fx=fixes(),bar=(fx.length?`<button type="button" class="note b" style="align-items:center;width:100%;min-height:48px;padding:10px 16px;text-align:left" ${on(()=>open({t:'fix'}))}><span class="f1">${fx.length} ${fx.length>1?'days':'day'} to fix</span>${ic('right',18)}</button>`:'')+(past?`<div class="note" style="align-items:center;padding:6px 8px 6px 16px"><span class="f1"><b class="b">Viewing ${wd(S.d)}</b></span><button type="button" class="pill act" ${on(()=>up(S,{d:TODAY}))}>Back to today</button></div>`:'');
+ return{body:nav+bar+`<div class="two"><div class="col">${op}${S.wide?aw:end}${S.wide?'':opt}</div><div class="col">${S.wide?end+opt+notes:notes+aw}</div></div>`}}
+// ---- pop-ups for logging ----
+const recRow=(r,s)=>lib(`<span class="b num">${s}</span>`,'',esc(recT(r)),()=>edit(r.k,r.x));
+const POP={
+ adv(s){return top('Treatments advised','Mark the ones that are now done.')+box(s.l.map(x=>`<div class="li" style="min-height:68px"><div class="f1"><div class="b">${esc(x.t.name)}, ${EN[x.t.eye]}</div><div>Advised ${dm(x.v.date)}</div></div>${x.t.done?`<span class="row g8">${doneDate(x)}${lk('Undo',()=>markDone(x))}</span>`:`<button type="button" class="pill tint" ${on(()=>markDone(x))}>Mark done</button>`}</div>`).join(''))+`<button type="button" class="pri" ${on(close)}>Close</button>`},
+ fix(){const l=fixes();return top('Days to fix','These days affect your fair share. Tap one to open it.')+(l.length?box(l.map(([d,y])=>lib(`<span class="b">${wd(d)}</span>`,'',y,()=>{S.d=d;close();toTop()})).join('')):'<p class="mu">Nothing left to fix.</p>')},
+ preset(s){const f=S.v,n=s.n.trim(),dup=S.c.pres.some(p=>p.n===n);return top('Save as preset',esc(preOf(f)))+`<div class="card"><label class="fld" for="pnm"><span>Name</span><input id="pnm" autocomplete="off" maxlength="40" value="${esc(s.n)}" ${inp(e=>up(s,{n:e.value}))}></label></div>${dup?'<p class="amb s b">There is already a preset with this name.</p>':''}<button type="button" class="pri" ${n&&!dup?'':'disabled'} ${on(()=>{const p={n,inv:[...f.inv],tr:f.tr.map(t=>tr(t.k,t.name,t.eye,t.done,t.n)),drugs:[...f.drugs],gp:f.gp};S.c.pres=[...S.c.pres,p];if(!f.uhid&&!f.id)S.v=blankV(f.date);close();job('Preset saved',()=>{S.c.pres=S.c.pres.filter(x=>x!==p)})})}>Save preset</button>`},
+ restore(s){const d=s.d;return top('Restore this backup?',`Made ${esc(d.made)}`)+box(li('In the backup',`<span class="b">${fmt(d.data.visits.length)} visits, ${fmt(d.data.surg.length)} surgeries</span>`)+li('In the app now',`<span class="b">${fmt(DB.visits.length)} visits, ${fmt(DB.surg.length)} surgeries</span>`))+'<p>The backup replaces all entries and settings in the app now.</p>'+`<div class="foot"><button type="button" class="sec" ${on(close)}>Cancel</button><button type="button" class="pri" ${on(()=>{close();restoreAll(d.data)})}>Restore</button></div>`},
+ post(s){const mark=(x,k,m)=>{let undo;if(k==='seen'){const v=visit(x.uhid,TODAY,now24(),{pay:x.pay,pin:x.pin,post:true,ts:Date.now()});DB.visits.push(v);touch(v.id);undo=()=>{DB.visits=DB.visits.filter(z=>z.id!==v.id);touch(v.id)}}else{x.stop=1;undo=()=>{delete x.stop}}s.did[x.id]={k,undo};job(m)},left=s.l.filter(x=>!s.did[x.id]);
+  return top('Post-op patients',`Operated in the last ${S.c.po} days. Did you see them in OPD today?`)+box(s.l.map(x=>`<div class="li" style="flex-direction:column;align-items:stretch;gap:10px;padding:14px 0"><div class="f1"><div class="num b">${x.uhid}</div><div>${esc(x.type)}, ${EN[x.eye]} · ${ago(x.date)>1?ago(x.date)+' days ago':'yesterday'}</div></div>${s.did[x.id]?didRow(s,x,s.did[x.id].k==='seen'?'Counted as seen today':'Won’t show again'):`<div class="t2"><button type="button" class="pill" style="justify-content:center;background:var(--g)" ${on(()=>mark(x,'stop','Won’t show again'))}>Stop showing</button><button type="button" class="pill tint" style="justify-content:center" ${on(()=>mark(x,'seen','Counted as seen today'))}>Seen</button></div>`}</div>`).join(''))
+  +`<div class="foot">${left.length>1?`<button type="button" class="sec" ${on(()=>left.forEach(x=>mark(x,'seen','Counted as seen today')))}>All seen</button>`:''}<button type="button" class="pri" ${on(close)}>Close</button></div>`},
+ back2(s){return top('Not back since surgery',`Operated over ${S.c.fu>1?S.c.fu+' months':'a month'} ago, with no OPD visit since. Have you checked on them?`)+box(s.l.map(x=>`<div class="li" style="min-height:68px"><div class="f1"><div class="num b">${x.uhid}</div><div>${esc(x.type)}, ${EN[x.eye]} · <span style="white-space:nowrap">${dm(x.date)}</span></div></div>${s.did[x.id]?didRow(s,x,'Checked'):`<button type="button" class="pill tint" ${on(()=>{x.chk=TODAY;s.did[x.id]={undo:()=>{delete x.chk}};job('Checked')})}>Checked</button>`}</div>`).join(''))+`<button type="button" class="pri" ${on(close)}>Close</button>`},
+ pick(s){const f=s.f,q=(s.q||'').toLowerCase(),all=shown(s.k),l=all.filter(x=>x.toLowerCase().includes(q));
+  return top(s.l)+(all.length>9?`<label class="box row g8 mu" for="pq" style="padding:0 16px">${ic('search',20)}<input id="pq" class="f1" style="height:50px;color:var(--ink)" autocomplete="off" aria-label="Search" placeholder="Search" value="${esc(s.q||'')}" ${inp(e=>up(s,{q:e.value}))}></label>`:'')
+  +(l.length?box(l.map(x=>`<button type="button" class="pick" aria-pressed="${f[s.p]===x}" ${on(()=>{f[s.p]=f[s.p]===x?'':x;if(s.p==='drug')f.n=1;close()})}><span class="tick r ${f[s.p]===x?'on':''}">${f[s.p]===x?ic('check',16):''}</span>${esc(x)}</button>`).join('')):'<p class="mu">No match.</p>')},
+ treat(s){const f=S.v,need=f.tr.find(t=>t.k===s.k&&!t.eye);
+  return top(s.k==='Surgeries'?'Surgery':s.k,'Tap to add')+box(shown(s.k).concat(f.tr.filter(t=>t.k===s.k&&!shown(s.k).includes(t.name)).map(t=>t.name)).map(x=>{const t=f.tr.find(y=>y.k===s.k&&y.name===x);
+   return `<div class="pk"><button type="button" class="pick" aria-pressed="${!!t}" ${on(()=>{t?f.tr.splice(f.tr.indexOf(t),1):f.tr.push(tr(s.k,x,'',0,(prNow(x)||{}).s));render()})}><span class="tick ${t?'on':''}">${t?ic('check',16):''}</span><span class="${t?'b':''}">${esc(x)}</span></button>${t?`<div class="ctl">${eye(t.eye,e=>up(t,{eye:e}),!t.eye)}${seg([['Advised',false],['Done',true]],t.done,v=>up(t,{done:v,dd:v?f.date:''}),'','Status')}${t.done&&f.date<TODAY?`<span class="row g8 s mu">Done on${date(t.dd||f.date,d=>{doneOn(t,f.date,d);render()},'Date it was done')}</span>`:''}${s.k==='Lasers'?`<span class="row g8 s mu">Sittings${step(t.n,n=>up(t,{n}),1,1,'','Sittings')}</span>`:''}${x==='Others'?`<input id="tot2" class="in l" style="width:100%" placeholder="Which surgery" aria-label="Which surgery" autocomplete="off" value="${esc(t.oth||'')}" ${inp(e=>up(t,{oth:e.value}))}><input id="tam" class="in l" style="width:100%" inputmode="numeric" placeholder="Amount, ₹" aria-label="Amount in rupees" autocomplete="off" value="${esc(t.amt||'')}" ${inp(e=>up(t,{amt:digits(e.value,7)}))}>`:''}</div>`:''}</div>`}).join(''))
+  +`<div class="foot"><button type="button" class="pri" ${on(close)}>${need?'Choose an eye for '+esc(need.name.split(' ')[0]):'Continue'}</button></div>`},
+ hist(s){const h=hist(s.u);return top(`<span class="num">${s.u}</span>`,'Newest first. Tap one to edit it.')+box(h.map(r=>recRow(r,dm(r.x.date)+' <span class="s mu" style="font-weight:500">· '+KN[r.k]+'</span>')).join(''))},
+ day(s){const l=[...RU.visitsOn(s.d)].reverse(),q=s.q||'',m=l.filter(v=>v.uhid.includes(q));
+  return top(s.d===TODAY?'Seen today':'Seen on '+dm(s.d),l.length?l.length+(l.length>1?' entries':' entry')+'. Tap one to edit it.':'')+(l.length>8?`<label class="box row g8 mu" for="dq" style="padding:0 16px">${ic('search',20)}<input id="dq" class="f1 num" style="height:50px;color:var(--ink)" inputmode="numeric" autocomplete="off" aria-label="Find by UHID" placeholder="Any part of the UHID" value="${q}" ${inp(e=>up(s,{q:digits(e.value,10)}))}></label>`:'')
+  +(m.length?box(m.map(x=>recRow({k:'v',x},x.uhid+` <span class="s mu" style="font-weight:500">· ${x.time}</span>`)).join('')):`<p class="mu">${l.length?'No match.':'No entries for that day.'}</p>`)},
+ cases(s){const k=s.rop?'r':'s',l=[...(s.rop?DB.rop:DB.surg)].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,200);return top(s.rop?'ROP treatments':'Surgeries',l.length?'Newest first. Tap one to edit it.':'')+box((l.length?l:[0]).map(x=>!x?'<div class="li mu">None yet</div>':x=>recRow({k,x},x.uhid+` <span class="s mu" style="font-weight:500">· ${dm(x.date)}</span>`)).join(''))},
+ del(s){const f=S[s.key],T=s.key==='g'?(f.rop?['Injections','Lasers']:['Surgeries']):null,l=T&&RU.TAKES.has(f.id);
+  return top('Delete this '+(s.key==='v'?'visit':f.rop?'ROP treatment':'surgery')+'?',`<span class="num">${f.uhid}</span> · ${dm(f.date)}`)+`<p>${s.key==='v'?'It comes out of your counts and figures.':l?'The OPD advice it was linked to will stand on its own again.':'It comes out of your counts and figures.'}</p><div class="foot"><button type="button" class="sec" ${on(close)}>Keep</button><button type="button" class="sec red" ${on(()=>delRec(s.key))}>Delete</button></div>`},
+ leave(s){return top('Leaving OPD',wd(TODAY))+`<div class="pills">${shown('Away reasons').map(x=>pill(x,s.r===x,()=>up(s,{r:x}))).join('')}</div>`+`<div class="card"><label class="fld" for="oo"><span>OPD total now</span><input id="oo" class="num" style="font-size:27px" inputmode="numeric" autocomplete="off" placeholder="Add later" value="${s.a}" ${inp(e=>up(s,{a:digits(e.value,4)}))}></label></div>${box(`<label class="li" for="on"><span class="mu">Note</span><input id="on" class="f1" style="height:44px;text-align:right" autocomplete="off" placeholder="Optional" value="${esc(s.n||'')}" ${inp(e=>up(s,{n:e.value}))}></label>`+li('Not coming back today',sw(s.rest,()=>up(s,{rest:!s.rest}),'Not coming back today')))}<button type="button" class="pri" ${on(()=>{const x={k:'Left',r:s.r,f:now24(),to:'',a:s.a,b:'',n:(s.n||'').trim(),rest:!!s.rest};dayW(TODAY).away.push(x);close();job(s.rest?'Away for the rest of the day':'Away for '+s.r)})}>I’m leaving</button><div class="grp">${[['Started late today','Late'],['Whole day away','Whole day'],['Another date','Left']].map(([l,k])=>`<button type="button" class="pill" style="width:100%;justify-content:space-between;border-radius:16px;min-height:50px" ${on(()=>{S.d=TODAY;go('day',{t:'aw',i:-1,x:{k,r:s.r,f:k==='Late'?S.c.h1:'',to:'',a:k==='Late'?'0':'',b:'',n:''},dt:TODAY})})}>${l}<span class="mu">${ic('right',18)}</span></button>`).join('')}</div>`},
+ back(s){const x=away();if(!x)return top('You are not marked away')+`<button type="button" class="pri" ${on(close)}>Close</button>`;const low=s.b!==''&&x.a!==''&&+s.b<+x.a;return top('Away for '+esc(x.r),'Left at '+x.f+(x.a!==''?', OPD total '+x.a:''))+`<div class="card"><label class="fld" for="oi"><span>OPD total now</span><input id="oi" class="num" style="font-size:27px" inputmode="numeric" autocomplete="off" placeholder="Add later" value="${s.b}" ${inp(e=>up(s,{b:digits(e.value,4)}))}></label></div>${low?`<p class="amb s b">This is lower than the total when you left (${x.a}).</p>`:''}<button type="button" class="pri" ${low?'disabled':''} ${on(()=>{x.to=now24();x.b=s.b;close();job(x.a!==''&&x.b!==''?'Welcome back':'Welcome back. Totals missing, add them in My day')})}>I’m back</button><button type="button" class="sec" ${on(()=>{x.rest=true;close();job('Away for the rest of the day')})}>Not coming back today</button>`},
+ aw(s){const x=s.x,d=s.dt||S.d,whole=x.k==='Whole day',tot=numOr(day(d).tot),a=numOr(x.a),b=x.rest?null:numOr(x.b),err=whole?'':!x.f?'Add the time you '+(x.k==='Late'?'usually start':'left')+'.':x.to&&mins(x.to)<mins(x.f)?'The return time is before the leaving time.':a!==null&&b!==null&&b<a?'The total when back is lower than when leaving.':'',warn=!whole&&tot&&Math.max(a||0,b||0)>tot?'This is more than the day’s total OPD ('+tot+').':'';return top(s.i<0?'Add time away':'Edit time away',wd(d))+seg([['Left OPD','Left'],['Late start','Late'],['Whole day','Whole day']],x.k,k=>up(x,{k,rest:k==='Left'&&x.rest}),'','Kind')
+  +box(`<div class="li"><span>Date</span>${date(d,v=>up(s,{dt:v}),'Date')}</div>`+(x.k==='Late'?'':`<div class="li"><span>Reason</span>${sel(x.r,shown('Away reasons'),r=>up(x,{r}),'Reason','g')}</div>`)+(x.k==='Left'?li('Did not come back that day',sw(x.rest,()=>up(x,{rest:!x.rest,to:'',b:''}),'Did not come back that day')):'')+(whole?'':`<label class="li" for="af"><span>${x.k==='Late'?'Usual start':'Left at'}</span><input id="af" type="time" class="in num" value="${x.f}" ${inp(e=>up(x,{f:e.value}))}></label>${x.rest?'':`<label class="li" for="at"><span>${x.k==='Late'?'Started at':'Back at'}</span><input id="at" type="time" class="in num" value="${x.to}" ${inp(e=>up(x,{to:e.value}))}></label>`}`+lin('aa','OPD total when '+(x.k==='Late'?'due':'leaving'),nin('aa',x.a,v=>up(x,{a:v})))+(x.rest?'':lin('ab','OPD total when back',nin('ab',x.b,v=>up(x,{b:v})))))+`<label class="li" for="an"><span>Note</span><input id="an" class="f1" style="height:44px;text-align:right" autocomplete="off" placeholder="Optional" value="${esc(x.n||'')}" ${inp(e=>up(x,{n:e.value}))}></label>`)
+  +(err&&(x.f||s.bad)?`<p class="amb s b">${err}</p>`:'')+(warn?`<p class="amb s b">${warn}</p>`:'')
+  +`<div class="foot">${s.i<0?'':`<button type="button" class="sec red" ${on(()=>{const l=dayW(S.d).away,[o]=l.splice(s.i,1),dd=S.d;close();job('Deleted',()=>dayW(dd).away.push(o))})}>Delete</button>`}<button type="button" class="pri" ${on(()=>{if(err){up(s,{bad:1});return}if(s.i>=0){const l=dayW(S.d).away,o=l[s.i];if(d===S.d)Object.assign(o,x);else{l.splice(s.i,1);dayW(d).away.push(x)}}else dayW(d).away.push(x);if(x.k==='Late'&&d===TODAY)S.c.late=TODAY;S.d=d;close();job('Saved')})}>Save</button></div>`},
+ result(s){const was=s.v['va'+(s.tr.eye==='L'?'L':'R')];return top('How did it go?',`${esc(s.tr.name)}, ${E1[s.tr.eye]} · ${dm(s.v.date)}`)+grp(lab('Vision'),`<div class="row"><span style="font-size:27px" class="mu">${!was||was==='Not taken'?'–':was}</span><span class="mu">${ic('right',20)}</span>${sel(s.va,VA,x=>up(s,{va:x}),'Vision after treatment','','width:150px')}</div>`)+grp(lab('Complications'),`<div class="pills">${shown('Complications').map(x=>pill(x,s.c===x,()=>up(s,{c:x}))).join('')}</div>`)+grp(lab('Repeat surgery needed'),seg(['No','Yes'],s.re,x=>up(s,{re:x}),'','Repeat surgery needed'))+`<button type="button" class="pri" ${on(()=>{s.tr.res={va:s.va,c:s.c,re:s.re};touch(s.v.id);close();job('Result saved')})}>Save result</button>`}
+};
+const now24=()=>{const n=new Date();return String(n.getHours()).padStart(2,'0')+':'+String(n.getMinutes()).padStart(2,'0')};
+
+
+// ============ PART 5: report screens ============
+const TT={workload:'Workload',excellence:'Excellence',detail:'More detail'};
+const MF=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const rng=(a,b,full)=>{const p=x=>x.split('-').map(Number),[y1,m1,d1]=p(a),[y2,m2,d2]=p(b),M=full?MF:MN;return a===b?`${d1} ${M[m1-1]} ${y1}`:`${d1} ${M[m1-1]}${y1!==y2?' '+y1:''} to ${d2} ${M[m2-1]} ${y2}`};
+const monY=d=>MF[d.slice(5,7)-1]+' '+d.slice(0,4);
+const CD={f:TODAY.slice(0,7)+'-01',t:TODAY};
+const clock=()=>{const n=new Date(),h=n.getHours();return (h%12||12)+':'+pad(n.getMinutes())+(h<12?' am':' pm')};
+const inr=n=>{n=Math.round(n);const f=x=>x.toFixed(1).replace(/\.0$/,'');return n>=1e7?'₹'+f(n/1e7)+' Cr':n>=1e5?'₹'+f(n/1e5)+' L':'₹'+fmt(n)};
+const dur=m=>{m=Math.round(m);if(!m)return'0m';const h=Math.floor(m/60),r=m%60;return h>=20?fmt(Math.round(m/60))+'h':h?h+'h'+(r?' '+r+'m':''):r+'m'};
+const pc1=x=>x===null?'–':x.toFixed(1)+'%',rat=x=>x===null?'–':x.toFixed(2)+'×',r2=x=>x===null?'–':String(+x.toFixed(2));
+const sg=n=>n>0?'+':n<0?'−':'';
+const pcCh=(a,b)=>{if(!b)return a?'New':'Same';const n=Math.round((a-b)/b*100);return n?sg(n)+Math.abs(n)+'%':'Same'},ptCh=(a,b)=>{if(a===null||b===null)return'–';const n=+(a-b).toFixed(1);return n?sg(n)+Math.abs(n)+' pts':'Same'};
+let REPC={for:null,m:new Map()};
+const memo=(k,f)=>{if(REPC.for!==RU)REPC={for:RU,m:new Map()};if(!REPC.m.has(k))REPC.m.set(k,f());return REPC.m.get(k)};
+const spanOf=p=>span(p,TODAY,RU.first,CD);
+// everything one report needs, worked out by Rules
+const rep=p=>memo('r'+p+CD.f+CD.t+TODAY,()=>{const[f,t]=spanOf(p),s=RU.sum(f,t),x=RU.record(f,t),m=RU.money(f,t),aw=RU.awaySum(f,t,Date.now()),month=p==='This month'||p==='Last month';
+ const f1=RU.first&&RU.first>f?RU.first:f;
+ let cmp=null,chg='';if(month){const pf=addM(f.slice(0,7),-1)+'-01',full=+t.slice(8)===dim(t.slice(0,7)),pt=full?addD(f,-1):moveM(t,-1);if(RU.first&&RU.first<=pt){const q=RU.sum(pf,pt),n=MN[pf.slice(5,7)-1];
+  if(q.entries){cmp={t:[['',MN[f.slice(5,7)-1],n],[['Patients seen',fmt(s.seen),fmt(q.seen)],['Workload ratio',rat(s.ratio),rat(q.ratio)],['Me vs others',s.vs===null?'–':Math.round(s.vs)+'%',q.vs===null?'–':Math.round(q.vs)+'%'],['Surgeries',fmt(s.surg.length),fmt(q.surg.length)]]],n:full?'':`1 to ${+t.slice(8)} of each month.`};
+   chg=q.seen?(s.seen===q.seen?'Same as ':pcCh(s.seen,q.seen)+' on ')+(p==='This month'?'last month':MF[pf.slice(5,7)-1]):''}}}
+ const order=[...LISTS['Away reasons'],...Object.keys(aw).filter(r=>!LISTS['Away reasons'].includes(r))];
+ return{p,f,t,s,x,m,w:at(D.kv.fair,t),cmp:cmp&&cmp.t,cmpN:cmp&&cmp.n,chg,nil:!s.entries&&!s.surg.length&&!s.rop.length,
+  lab:p==='All time'?'since '+monY(RU.first||TODAY):p==='Custom dates'?rng(f,t).replace(new RegExp(' '+TODAY.slice(0,4),'g'),''):p.toLowerCase(),
+  span:rng(f1>t?f:f1,t,1),seenC:s.seenC,exp:Math.round(s.exp),uniq:s.seen,vs:s.vs===null?'–':Math.round(s.vs)+'%',sur:Math.round(s.seenC-s.exp),surg:s.surg.length,od:s.od,
+  ex:s.seen+s.re,re:s.re,rt:dur(s.rt[0]/60),rb:s.ropB,rv:s.ropV,rt2:s.rop.length,emr:s.emr,emrN:s.emrDays?`On those ${s.emrDays} days I logged ${fmt(s.emrMine)}. Side check only`:'No EMR numbers added',cnt:s.cnt,left:s.left,op:s.op,
+  cntT:`${s.cnt} ${s.cnt===1?'day':'days'} counted.${s.left?` ${s.left} left out, totals missing.`:''}${s.out?` ${s.out} away or left out.`:''}`,
+  adv:inr(m.advT),conf:inr(m.conT),six:p!=='Last financial year'&&p!=='Custom dates',
+  away:order.filter(r=>aw[r]).map(r=>{const q=aw[r];return[esc(r),q.n?fmt(q.n)+(q.whole?' + '+q.whole+(q.whole>1?' days':' day'):''):q.whole+(q.whole>1?' days':' day'),dur(q.min),q.n&&q.gap<q.n?fmt(q.miss):'–']})}});
+// the last six months, oldest first; null where nothing was logged
+const MO=()=>Array.from({length:6},(_,i)=>addM(TODAY.slice(0,7),i-5));
+const mSum=m=>memo('m'+m,()=>RU.first&&RU.first.slice(0,7)<=m?RU.sum(m+'-01',m+'-'+pad(dim(m))):null);
+const mN=m=>MN[m.slice(5)-1];
+const six=()=>memo('six'+TODAY,()=>{const l=MO().map(mSum);return{SH:l.map(x=>x&&x.share),FR:l.map(x=>x&&x.fair),PT:l.map(x=>x?x.seen:null)}});
+const trendDefs=()=>{const n=k=>x=>x[k],t=k=>x=>x[k]===null?null:x[k]/60,o={Utilisation:[n('util'),'%',0],'Exam time':[t('exA'),' min',1],'Exam time with indentation':[t('exIA'),' min',1],'Re-exam time':[t('rtA'),' min',1],'Time between patients':[t('btA'),' min',1],'Re-examined patients':[n('reP'),''],Indentations:[n('ind'),''],'Post-op visits':[n('post'),''],'Opinions to fellows':[n('op'),''],'ROP telescreening':[n('tele'),''],'ROP babies seen':[n('ropB'),''],'ROP treatments':[x=>x.rop.length,'']};
+ LISTS.Investigations.forEach(k=>o[k]=[x=>x.inv[k]||0,'']);LISTS.Drugs.forEach(k=>o[k]=[x=>x.drugs[k]||0,'']);o['Gp issued']=[n('gp'),''];
+ ['Injections','Lasers'].forEach(g=>LISTS[g].forEach(k=>o[k]=[x=>(x.tr[g+'|'+k]||{adv:0}).adv,'']));LISTS.Surgeries.forEach(k=>o[k]=[x=>x.surg.filter(s=>s.type===k).length,'']);return o};
+// this year against last year, always over the same dates in both years, and only where last year was logged
+const lastY=d=>moveM(d,-12),nextY=d=>moveM(d,12);
+const yoyT=(w,p,hide)=>{if(!RU.first)return null;const[f0,t]=p==='All time'?span('This financial year',TODAY,RU.first,CD):spanOf(p),ny=nextY(RU.first),f=f0<ny?ny:f0;if(t<f)return null;
+ const a=RU.sum(f,t),b=RU.sum(lastY(f),lastY(t));if(!b.entries&&!b.surg.length)return null;
+ const X=RU.record(f,t),Y=RU.record(lastY(f),lastY(t)),mo=p==='This month'||p==='Last month',h=mo?[MN[f.slice(5,7)-1]+' '+f.slice(2,4),MN[f.slice(5,7)-1]+' '+lastY(f).slice(2,4)]:[t.slice(0,4),lastY(t).slice(0,4)];
+ const N=(l,u,v)=>[l,fmt(u),fmt(v),pcCh(u,v)],las=x=>x.la.reduce((n,l)=>n+l[1],0),R=n=>n===null?'–':Math.round(n)+'%',yr=x=>x.replace(new RegExp(' '+t.slice(0,4),'g'),'');
+ const rows=w==='Workload'?[!hide('Patients seen')&&N('Patients seen',a.seen,b.seen),['Workload ratio',rat(a.ratio),rat(b.ratio),a.ratio===null||b.ratio===null?'–':sg(+(a.ratio-b.ratio).toFixed(2))+Math.abs(a.ratio-b.ratio).toFixed(2)],!hide('Me vs others')&&['Me vs others',R(a.vs),R(b.vs),ptCh(a.vs===null?null:Math.round(a.vs),b.vs===null?null:Math.round(b.vs))],!hide('Surgeries')&&N('Surgeries',a.surg.length,b.surg.length)]
+ :[N('Surgeries',a.surg.length,b.surg.length),!hide('Injections and lasers')&&N('Injections',X.inj,Y.inj),!hide('Injections and lasers')&&N('Lasers',las(X),las(Y)),!hide('ROP')&&N('ROP treatments',a.rop.length,b.rop.length),!hide('Complications')&&['Complications',pc1(X.cp),pc1(Y.cp),ptCh(X.cp,Y.cp)]];
+ return{t:[['',...h,'Change'],rows.filter(Boolean)],n:(w==='Workload'?'':'Injections and lasers are those advised. ')+yr(rng(f,t,1))+' in both years.'+(f!==f0?` Nothing was logged before ${rng(RU.first,RU.first,1)}.`:'')}};
+
+let T4;
+const loadR=kind=>{const r=S.r,rt=S.route;clearTimeout(T4);r.load=kind;r.spin=true;render();T4=setTimeout(()=>{r.load=null;r.spin=false;try{rep(r[rt==='excellence'?'xper':'per']);six();r.err=false;r.ready[rt]=1;r.upd=clock()}catch(e){r.err=true}render()},40)};
+const enterR=()=>{S.r.err=false;if(!S.r.ready[S.route])loadR('first')};
+const tile=(v,l,s='')=>`<div class="tile"><b>${v}</b><div>${l}${s?`<strong>${s}</strong>`:''}</div></div>`;
+const table=(h,rows,w=34)=>`<table class="t"><thead><tr>${h.map((x,i)=>`<th scope="col"${i?'':` style="width:${w}%"`}>${x||'<br>'}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((c,i)=>i?`<td>${typeof c==='number'?fmt(c):c}</td>`:`<th scope="row">${c}</th>`).join('')}</tr>`).join('')}</tbody></table>`;
+const tcard=(t,x)=>grp(lab(t),box(x));
+const ttl=(t,c)=>`<div><h2 class="big">${t}</h2>${c?`<p class="s mu">${c}</p>`:''}</div>`;
+const months=al=>`<div class="months">${MO().map((m,i)=>`<button type="button" class="${S.r.m===i?'on':''}" aria-label="${mN(m)}: ${al(i)}" ${on(()=>up(S.r,{m:i}))}>${mN(m)}</button>`).join('')}</div>`;
+const yp=(v,lo,hi)=>((1-(v-lo)/((hi-lo)||1))*100).toFixed(1);
+const pth=(d,lo,hi)=>{let up0=true;return d.map((v,i)=>{if(v===null){up0=true;return''}const s=`${up0?'M':'L'}${((i+.5)/6*600).toFixed(1)} ${yp(v,lo,hi)}`;up0=false;return s}).join(' ')||'M0 0'};
+const dots=(d,lo,hi)=>d.map((v,i)=>v===null?'':`<span class="pt" style="left:${((i+.5)/6*100).toFixed(2)}%;top:${yp(v,lo,hi)}%"></span>`).join('');
+const lims=(...a)=>{const v=a.flat().filter(x=>x!==null);if(!v.length)return[0,1];const lo=Math.min(...v),hi=Math.max(...v),g=(hi-lo)*.12||Math.max(1,hi*.1);return[lo-g,hi+g]};
+const svgL=(paths,al)=>`<svg ${al?`role="img" aria-label="${al}"`:'aria-hidden="true"'} viewBox="0 0 600 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;overflow:visible">${paths}</svg>`;
+const pl=(d,c='#1D5C6C',w=2.5,x='')=>`<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" ${x}/>`;
+const barsH=(d,h)=>`<div class="over bars" style="top:10px;bottom:30px">${d.map((v,i)=>`<i class="${i===h?'on':''}" style="height:${((v||0)/Math.max(1,...d)*100).toFixed(1)}%"></i>`).join('')}</div>`;
+const hbars=(t,rows)=>{const m=Math.max(1,...rows.map(r=>r[1]));return `<section class="card">${ttl(t)}${rows.length?rows.map(([l,v])=>`<div class="hb"><div class="row" style="justify-content:space-between;font-size:15px"><span>${esc(l)}</span><span class="b num">${fmt(v)}</span></div><div style="width:${(v/m*100).toFixed(1)}%"></div></div>`).join(''):'<p class="mu">None in this period</p>'}</section>`};
+const vis=k=>!S.hide[(S.route==='workload'?'Workload':'Excellence')+k];
+const irisState=()=>`<div class="state" role="status">${iris(76)}<span>Loading</span></div>`;
+const errState=()=>`<div class="state" role="alert"><b>Couldn’t load</b><span>If this keeps happening, close the app and open it again.</span><button type="button" class="pill fill" ${on(()=>{S.r.err=false;loadR('first')})}>Try again</button></div>`;
+function viewReport(){const r=S.r,w=S.route,pk=w==='excellence'?'xper':'per',per=r[pk],none=!RU.first,cu=per==='Custom dates';
+ let R=null;if(!none&&!r.err&&r.load!=='first')try{R=rep(per)}catch(e){r.err=true}
+ const nil=R&&R.nil,ok=R&&!nil;
+ const setD=k=>x=>{CD[k]=x;if(CD.f>CD.t)CD[k==='f'?'t':'f']=x;loadR('change')},dt1=(k,l)=>`<div class="row g8 f1"><span class="s mu">${l}</span>${date(CD[k],setD(k),l+' date').replace(/class="dt[^"]*"/,'style="flex:1;background:var(--w);padding:0 12px" class="dt"')}</div>`;
+ const cds=cu?`<div class="row g8" ${S.wide?'style="max-width:420px"':''}>${dt1('f','From')}${dt1('t','To')}</div>`:'';
+ const ctl=`<div class="row g8">${sel(per,PER,p=>{r[pk]=p;loadR('change')},'Period','',S.wide?'':'flex:1;min-width:0')}${ok&&w!=='detail'?`<button type="button" class="pill ${S.wide?'fill':'tint'}" ${on(()=>open({t:'share'}))}>${ic('share',20)}Share PDF</button>`:''}</div>`;
+ const upd=r.load==='change'||(r.load&&r.ready[w])?`<span class="sub">${iris(18)}&nbsp;Updating</span>`:r.upd&&!S.view&&!r.err&&r.load!=='first'&&!none?`<button type="button" class="sub mu" style="color:var(--mu);gap:6px" aria-label="Updated ${r.upd}. Refresh" ${on(()=>{relink();loadR('change')})}>Updated ${r.upd}${ic('refresh',15)}</button>`:'<span class="sub">&nbsp;</span>';
+ const hd=viewBar()+`<header class="hd" style="flex-wrap:wrap">${kebab()}<div class="f1"><h1>${TT[w]}</h1>${upd}</div>${S.wide?ctl:''}</header>${S.wide?'':ctl}${cds}`;
+ let b;if(none)b=`<div class="state">${ic('patient',44)}<b>No entries yet</b><span>Your figures appear here once you log patients.</span>${S.view?'':`<button type="button" class="pill fill" ${on(()=>go('patient'))}>Log a patient</button>`}</div>`;
+ else if(r.err)b=errState();else if(!R)b=irisState();
+ else if(nil)b=`<div class="state">${ic('cal',44)}<b>Nothing in this period</b><span>No entries for ${cu?rng(CD.f,CD.t):per.toLowerCase()}.</span><button type="button" class="pill tint" ${on(()=>{r[pk]='All time';loadR('change')})}>Show all time</button></div>`;
+ else b=`<div class="col ${r.load?'fade':''}" ${r.load?'aria-busy="true"':''} style="gap:${S.wide?24:16}px">${w==='workload'?bodyW(R):w==='excellence'?bodyX(R):bodyD(R)}</div>`;
+ return{body:hd+b}}
+const two=(a,b,c='')=>`<div class="two ${c}">${a}${b}</div>`,cl=(...x)=>`<div class="col">${x.join('')}</div>`;
+const yoyBox=(w,p)=>{const s=S.r,y=s.yoy?yoyT(w,p,l=>S.hide[w+l]):0;return box(li('<span class="b">Compare with last year</span>',sw(s.yoy,()=>up(s,{yoy:!s.yoy}),'Compare with last year'))+(s.yoy?(y?table(...y.t).replace('class="t"','class="t yo"')+`<p class="s mu" style="padding:4px 0 14px">${y.n}</p>`:`<p class="mu" style="padding:4px 0 16px">No data for last year. Logging began in ${monY(RU.first)}.</p>`):''))};
+const tone=R=>R.s.ratio===null?'':R.s.ratio>1+R.s.ba/100?'Above fair share':R.s.ratio<1-R.s.ba/100?'Below fair share':'Within fair share';
+function bodyW(R){const s=S.r,v=vis,mx=Math.max(R.exp,R.seenC,1),pe=(R.exp/mx*100).toFixed(1),ps=(R.seenC/mx*100).toFixed(1),has=R.s.ratio!==null;
+ const hero=`<section class="card" style="border-radius:24px;padding:20px 20px 22px;gap:18px;justify-content:space-between"><div><div style="font-size:88px;line-height:.95;font-weight:500;letter-spacing:-.04em" class="ac">${r2(R.s.ratio)}${has?'<span style="font-size:56px">×</span>':''}</div><div style="margin-top:6px;font-size:20px;font-weight:600">fair share ${esc(R.lab)}</div></div>${has?`<div><div class="s mu" style="width:max(${pe}%,96px);margin-bottom:10px;text-align:right">${fmt(R.exp)} expected</div><div style="position:relative;height:12px;border-radius:6px;background:var(--seg)"><span style="position:absolute;left:0;top:0;height:12px;border-radius:6px;background:var(--a);width:${ps}%"></span><span style="position:absolute;box-sizing:content-box;left:${pe}%;top:-6px;width:3px;height:20px;margin-left:-3px;border:2px solid #fff;border-radius:4px;background:var(--ink)"></span></div><div class="s b" style="margin-top:10px;text-align:right;width:max(${ps}%,96px)">${fmt(R.seenC)} seen</div></div><div class="s mu">${R.cntT}</div>`:`<div class="mu">Add the day’s total OPD in My day to see your share. ${R.cntT}</div>`}</section>`;
+ const tiles=`<div class="t2">${v('Patients seen')?tile(fmt(R.uniq),'Unique patients',R.chg):''}${v('Me vs others')?tile(R.vs,'Of other doctors’ average'):''}${tile(has?(R.sur>0?'+':'')+fmt(Math.abs(R.sur)):'–','Patients '+(R.sur<0?'below':'above')+' fair share')}${v('Surgeries')?tile(fmt(R.surg),'Surgeries',R.od+(R.od===1?' operating day':' operating days')):''}</div>`;
+ const m=s.m,M=MO(),{SH,FR,PT}=six(),f1=x=>x===null?'–':x.toFixed(1)+'%',al=i=>PT[i]===null?'nothing logged':PT[i]+' patients, '+f1(SH[i])+' share',[lo,hi]=lims(SH,FR);
+ const line=`<section class="card">${ttl('My share, last six months',SH[m]===null?mN(M[m])+': no totals':`${mN(M[m])}: ${f1(SH[m])} mine, ${f1(FR[m])} fair`)}<div class="plot">${months(al)}<div class="over" style="top:14px;height:110px">${svgL(pl(pth(FR,lo,hi),'#7E8E94',2,'stroke-dasharray="4 5"')+pl(pth(SH,lo,hi)),M.map((q,i)=>mN(q)+': '+f1(SH[i])+' mine, '+f1(FR[i])+' fair').join('. '))}${dots(SH,lo,hi)}</div></div><div class="row s mu" style="gap:20px"><span class="row g8"><i style="width:18px;height:3px;border-radius:2px;background:var(--a)"></i>Mine</span><span class="row g8"><i style="width:18px;border-top:2px dashed #7E8E94"></i>Fair share</span></div></section>`;
+ const bars=v('Patients seen')?`<section class="card">${ttl('Patients seen, last six months',mN(M[m])+': '+(PT[m]===null?'–':fmt(PT[m])))}<div class="plot" style="flex:1 0 168px">${months(al)}${barsH(PT,m)}</div></section>`:'';
+ const also=grp(lab('Also '+esc(R.lab)),box([v('Exams and re-exams')&&['Total exams',fmt(R.ex),fmt(R.re)+' re-exams'],v('Exams and re-exams')&&['Time on re-exams',R.rt],v('ROP')&&['ROP babies seen',fmt(R.rb),R.rv+' visits'],v('ROP')&&['ROP treatments',fmt(R.rt2)],v('EMR count')&&['Hospital EMR count',R.s.emrDays?fmt(R.emr):'–',R.emrN]].filter(Boolean).map(([a,b,c])=>li(a,`<span class="b">${b}</span>`,c)).join('')+li('Money',sw(s.money,()=>up(s,{money:!s.money}),'Show money'),s.money?R.adv+' advised · '+R.conf+' confirmed':'Hidden')));
+ const yo=yoyBox('Workload',s.per),cmp=R.cmp&&!(s.yoy&&yoyT('Workload',s.per,()=>0))?tcard('Compared with the month before',table(...R.cmp)+(R.cmpN?`<p class="s mu" style="padding:4px 0 14px">${R.cmpN}</p>`:'')):'',aw=v('Time away')&&R.away.length?tcard('Time away from OPD',table(['','Times','Time','Missed'],R.away,30)):'';
+ return S.wide?two(hero,tiles,'str')+yo+(R.six?two(line,bars,'str'):'')+two(also,cl(cmp,aw)):hero+tiles+yo+(R.six?line+bars:'')+also+cmp+aw}
+function bodyX(R){const x=R.x,v=vis,L=RU.LOW,pts=[x.vS.a,x.vS.b,x.vI.a,x.vI.b].filter(y=>y!==null),lo=Math.min(5,...pts),AX=L.slice(lo),px=i=>(4+(i-lo)*92/(AX.length-1)).toFixed(1);
+ const hero=`<section class="card" style="border-radius:24px;padding:22px 20px;justify-content:center;gap:16px"><div><div style="font-size:80px;line-height:.95;font-weight:500;letter-spacing:-.04em" class="ac">${fmt(x.surg)}</div><div style="font-size:20px;font-weight:600">${x.surg===1?'surgery':'surgeries'}</div></div><div><div style="font-size:48px;line-height:1;font-weight:500;letter-spacing:-.03em" class="ac">${fmt(x.inj)}</div><div style="font-size:20px;font-weight:600">${x.inj===1?'injection':'injections'} advised</div></div></section>`;
+ const tiles=`<div class="t2">${v('Complications')?tile(pc1(x.cp),'Complications',x.fu?x.c+' of '+x.fu:'No results added')+tile(pc1(x.rpp),'Repeat surgery',x.fu?x.rp+' of '+x.fu:'No results added'):''}${v('Opinions')?tile(fmt(x.op),'Opinions given to fellows'):''}${v('ROP')?tile(fmt(x.rb),'ROP babies seen',x.rv+' visits'):''}</div>`;
+ const row=([l,q,n])=>`<div><div class="row" style="justify-content:space-between;font-size:15px"><span>${l}</span><span class="s mu">${n}</span></div>${q.n?`<div role="img" aria-label="${l}: ${L[q.a]} before, ${L[q.b]} after" style="position:relative;height:26px"><span style="position:absolute;top:12px;left:0;right:0;height:1px;background:var(--ln)"></span><span style="position:absolute;top:11px;left:${px(Math.min(q.a,q.b))}%;width:${(Math.abs(q.b-q.a)*92/(AX.length-1)).toFixed(1)}%;height:3px;background:var(--a)"></span><span style="position:absolute;top:6px;left:${px(q.a)}%;width:13px;height:13px;margin-left:-6px;border:2px solid var(--a);border-radius:50%;background:#fff"></span><span style="position:absolute;top:${q.a===q.b?9:5}px;left:${px(q.b)}%;width:${q.a===q.b?7:15}px;height:${q.a===q.b?7:15}px;margin-left:-${q.a===q.b?3:7}px;border-radius:50%;background:var(--a)"></span></div>`:'<div class="s mu" style="height:26px">Add results to see this</div>'}</div>`;
+ const vb=v('Vision before and after')?`<section class="card">${ttl('Vision, before and after','Middle patient in each group')}${[['Surgery',x.vS,`${x.vS.n} of ${fmt(x.vS.of)} followed up`],['Injections',x.vI,`${fmt(x.vI.n)} of ${fmt(x.vI.of)} followed up`]].map(row).join('')}${pts.length?`<div class="mu" style="position:relative;height:18px;font-size:${AX.length>8?10:12}px">${AX.map((t,i)=>`<span style="position:absolute;left:${px(i+lo)}%;transform:translateX(-50%);white-space:nowrap">${t}</span>`).join('')}</div>`:''}<div class="row s mu" style="gap:20px"><span class="row g8"><i style="width:13px;height:13px;border:2px solid var(--a);border-radius:50%"></i>Before</span><span class="row g8"><i style="width:13px;height:13px;border-radius:50%;background:var(--a)"></i>After</span></div></section>`:'';
+ const nz=l=>l.length?l.map(([a,...b])=>[esc(a),...b]):[['None','–','–']];
+ const ty=v('Surgeries by type')?hbars('Surgeries by type',x.ty):'',dg=v('Surgeries by diagnosis')?hbars('Surgeries by diagnosis',x.dg):'',ij=v('Injections and lasers')?tcard('Injections',table(['','Advised','Done'],nz(x.ia),52)):'',la=v('Injections and lasers')?tcard('Lasers',table(['','Advised','Done'],nz(x.la),52)):'';
+ const ro=v('ROP')&&x.rt2?tcard('ROP treatments',table(['','Done'],[...x.ro.map(([a,b])=>[esc(a),b]),['All',x.rt2]],70)):'',nc=v('Notable cases')&&x.nc.length?grp(lab('Notable cases'),box(x.nc.map(([d,a])=>li(esc(a),`<span class="s mu" style="white-space:nowrap">${MN[d.slice(5,7)-1]} ${d.slice(0,4)}</span>`)).join(''))):'';
+ const yo=yoyBox('Excellence',R.p);return S.wide?two(hero,tiles,'str')+yo+two(cl(ty,ij,ro),cl(dg,vb,la,nc)):hero+tiles+yo+ty+dg+vb+ij+la+ro+nc}
+function bodyD(R){const s=S.r,T=trendDefs();if(!T[s.trend])s.trend='Utilisation';const[fn,u,dp]=T[s.trend],d=MO().map(m=>{const x=mSum(m);return x?fn(x):null}),bar=u==='',[lo,hi]=lims(d),sh=x=>x===null?'–':(dp===undefined?fmt(x):x.toFixed(dp))+u;
+ const hid=(l,k,x)=>`<div class="box"><button type="button" class="li b" aria-expanded="${s[k]}" ${on(()=>up(s,{[k]:!s[k]}))}><span>${l}</span><span class="s ac">${s[k]?'Hide':'Show'}</span></button>${s[k]?`<div style="padding-bottom:12px">${x()}</div>`:''}</div>`;
+ const mon=()=>{const{adv,con}=R.m,I=x=>inr(x).replace('₹',''),rw=(l,a)=>[l,I(a[0]),I(a[1]),I(a[0]+a[1])],T0=a=>[0,1].map(i=>a[0][i]+a[1][i]+a[2][i]);return table(['₹','Paying','Free','Both'],[rw('OPD',adv[0]),rw('OT',adv[1]),rw('ROP treatments',adv[2]),rw('Advised',T0(adv)),rw('Confirmed',T0(con))],34)+'<p class="s mu" style="padding-top:6px">Surgery advised in OPD stays under OPD, so OT shows only operations with no earlier advice.</p>'};
+ const sal=()=>{if(!S.c.sal.length)return'<p class="mu">Add your salary in Configure to see this.</p>';const a=R.f<RU.first?RU.first:R.f,l=[];for(let m=R.t.slice(0,7);m>=a.slice(0,7)&&l.length<12;m=addM(m,-1)){const f=m+'-01'<R.f?R.f:m+'-01',e=m+'-'+pad(dim(m)),t=e>R.t?R.t:e,y=RU.salary(f,t),q=RU.money(f,t);l.unshift([mN(m),y&&q.advT?y/q.advT*100:null,y&&q.conT?y/q.conT*100:null])}
+  const A=l.map(x=>x[1]),C=l.map(x=>x[2]),v=[...A,...C].filter(x=>x!==null),mx=Math.max(1,...v)*1.1,n=l.length,P=k=>{let g=1;return k.map((x,i)=>{if(x===null){g=1;return''}const r=(g?'M':'L')+(n>1?10+i*580/(n-1):300).toFixed(1)+' '+(84-x/mx*78).toFixed(1);g=0;return r}).join(' ')||'M0 0'};
+  const y=RU.salary(R.f<RU.first?RU.first:R.f,R.t),p=x=>y&&x?pc1(y/x*100):'–';
+  return(n>1&&v.length>1?`<div style="position:relative;height:90px;margin:14px 0 4px"><svg role="img" aria-label="Salary as a share of money, by month" viewBox="0 0 600 90" preserveAspectRatio="none" style="width:100%;height:100%">${pl(P(C))}${pl(P(A),'#7E8E94',2,'stroke-dasharray="4 5"')}</svg></div><div class="row mu" style="justify-content:space-between;font-size:13px"><span>${l[0][0]}</span><span>Solid: confirmed · dashed: advised</span><span>${l[n-1][0]}</span></div>`:'')+table(['','Advised','Confirmed'],[...l.map(x=>[x[0],pc1(x[1]),pc1(x[2])]),['All',p(R.m.advT),p(R.m.conT)]])};
+ const M=MO()[s.m],tr0=grp(lab('Trends'),sel(s.trend,Object.keys(T),x=>up(s,{trend:x}),'Trend'),`<section class="card"><div><div style="font-size:32px;line-height:1.1;font-weight:500">${sh(d[s.m])}</div><div class="s mu">${mN(M)}</div></div><div class="plot">${months(i=>sh(d[i]))}${bar?barsH(d,s.m):`<div class="over" style="top:14px;height:104px">${svgL(pl(pth(d,lo,hi)))}${dots(d,lo,hi)}</div>`}</div></section>`);
+ const q0=R.s,mi=x=>x===null?'–':(x/60).toFixed(1)+' min',more=grp(lab('Also '+esc(R.lab)),box([['Result',tone(R)||'–','Within '+q0.ba+'% either side counts as fair'],['Counting opinions and ROP telescreening',rat(q0.ratioC),`${fmt(q0.op)} opinions, ${fmt(q0.tele)} telescreening`],['Paying and Free patients',fmt(q0.pay)+' · '+fmt(q0.free)],['Average exam',mi(q0.exA),q0.ex[1]?`${mi(q0.exIA)} with indentation, ${mi(q0.exNA)} without`:''],['Time between patients',mi(q0.btA)],['Utilisation',q0.util===null?'–':Math.round(q0.util)+'%','Share of OPD time spent with patients'],['Post-op visits',fmt(q0.post)]].map(([a,b,c])=>li(a,`<span class="b" style="text-align:right">${b}</span>`,c)).join('')));
+ const rop=s.ck==='ROP treatments',L=[...(rop?DB.rop:DB.surg)].sort((a,b)=>b.date.localeCompare(a.date)),q=s.cq.trim().toLowerCase(),h=L.filter(x=>[x.uhid,x.type||x.drug,x.dx,dm(x.date),wd(x.date),x.note].join(' ').toLowerCase().includes(q)),c={};h.forEach(x=>{const k=x.type||x.drug;c[k]=(c[k]||0)+1});const show=h.slice(0,s.cn||40);
+ const cs=grp(lab('Cases'),seg(['Surgeries','ROP treatments'],s.ck,x=>up(s,{ck:x,cq:'',cn:0}),'','Cases'),box(`<label class="row g8 mu" for="cq">${ic('search',20)}<input id="cq" class="f1" style="height:52px;color:var(--ink)" autocomplete="off" aria-label="Search cases" placeholder="UHID, date or ${rop?'treatment':'diagnosis'}" value="${esc(s.cq)}" ${inp(e=>up(s,{cq:e.value,cn:0}))}></label>${h.length?`<div class="s mu" style="border-top:1px solid var(--ln);padding:12px 0">${Object.entries(c).map(([k,n])=>`<span style="white-space:nowrap">${esc(k)} <b class="b">${n}</b></span>`).join(' · ')}</div>`:''}${show.map(x=>lib(`<span class="b">${esc(x.type||x.drug)}, ${EN[x.eye]||''}</span>`,`<span class="s" style="white-space:nowrap">${dm(x.date)}</span>`,`<span class="num">${esc(x.uhid)}</span>${x.dx?' · '+esc(x.dx):''}`,()=>edit(rop?'r':'s',x))).map(b=>S.view?b.replace('<button type="button"','<div').replace(/ data-h="\d+"/,'').replace(ic('right',18),'').replace('</button>','</div>'):b).join('')}${h.length>show.length?`<div class="li s mu"><span>${show.length} of ${h.length} shown</span>${lk('Show more',()=>up(s,{cn:show.length+100}))}</div>`:''}${h.length?'':'<div class="li mu" style="border-top:1px solid var(--ln)">No match.</div>'}`));
+ const pr=grp(lab('Private, tap to show'),hid('Money','mon',mon),hid('Salary as a share of money','sal',sal));
+ return S.wide?two(cl(tr0,more),cl(pr,cs)):pr+more+tr0+cs}
+POP.share=()=>{const w=S.route==='excellence'?'Excellence':'Workload',r=S.r,p=w==='Workload'?r.per:r.xper;return top('Share as PDF',w+' · '+(p==='Custom dates'?rng(CD.f,CD.t):p))+box(`<label class="li" for="pn"><span>Name</span><input id="pn" class="f1 b" style="height:44px;text-align:right" autocomplete="off" placeholder="Add your name" value="${esc(S.c.n1)}" ${inp(e=>up(S.c,{n1:e.value}))}></label>`+(w==='Workload'?li('Money',`<span class="b">${r.money?'Included':'Left out'}</span>`):'')+li('Last year',`<span class="b">${r.yoy&&yoyT(w,p,()=>0)?'Included':'Left out'}</span>`)+li('Patient details','<span class="b">Never included</span>'))+`<button type="button" class="pri" ${on(()=>{pdf(w,p);S.r.money=false;close();if(!S.view)quiet()})}>Download PDF</button>`};
+function pdf(w,p){const h=S.hide,v=l=>!h[w+l],show=w==='Workload'?{seen:v('Patients seen'),vs:v('Me vs others'),surg:v('Surgeries'),exams:v('Exams and re-exams'),rop:v('ROP'),away:v('Time away'),emr:v('EMR count')}:{type:v('Surgeries by type'),diag:v('Surgeries by diagnosis'),inj:v('Injections and lasers'),rop:v('ROP'),vis:v('Vision before and after'),comp:v('Complications'),note:v('Notable cases'),op:v('Opinions')},R=rep(p);
+ S.lastPdf=makePDF(w,{name:S.c.n1,role:S.c.n2,money:S.r.money,show,R,X:R.x,LOW:RU.LOW,six:{...six(),M:MO().map(mN)},Y:S.r.yoy?yoyT(w,p,l=>h[w+l]):null});
+ host.download(w+' '+(p==='Custom dates'?rng(CD.f,CD.t):p==='All time'?'to '+rng(R.t,R.t):rng(R.f,R.t))+'.pdf',S.lastPdf,'application/pdf')}
+
+// ============ PART 6: configure, first use, app code, moving between screens ============
+const MODS=[['lists','Lists','Treatments, investigations, drugs'],['prices','Prices','Paying, Free, sittings'],['presets','Quick presets',''],['fair','Fair share','How each doctor counts'],['dash','Dashboard and PDF','Name, what to show'],['salary','Salary','Private'],['backup','Backup',''],['hours','Advanced','Hours, timings, reminders'],['app','App code','']];
+const PRICED=['Injections','Lasers','Surgeries','Investigations','ROP treatments'],rs=n=>n==null?'not offered':'₹'+fmt(n);
+const SHOWS={Workload:['Patients seen','Me vs others','Surgeries','Exams and re-exams','ROP','Time away','EMR count'],Excellence:['Surgeries by type','Surgeries by diagnosis','Injections and lasers','ROP','Vision before and after','Complications','Notable cases','Opinions']};
+const priceRows=(o,put,laser)=>lin('pp','Paying, ₹',nin('pp',o.pay,x=>put({pay:x}),'–',120,7))+`<div class="li"><label for="pf">Free, ₹</label>${o.nof?'<span class="mu">Not offered</span>':nin('pf',o.free,x=>put({free:x}),'–',120,7)}</div><div class="li"><span class="f1"><span>Offered to Free patients</span></span>${sw(!o.nof,()=>put({nof:!o.nof}),'Offered to Free patients')}</div>${laser?`<div class="li"><span>Usual sittings</span>${step(o.sit,n=>put({sit:n}),1,1,'','Sittings')}</div>`:''}`;
+const pickPrice=n=>{const o=at(D.kv.prices[n],S.c.start);Object.assign(S.c,{item:n,pay:String(o.p),free:o.f==null?'':String(o.f),nof:o.f==null,sit:o.s||1,saved:false})};
+const starts=()=>`<div class="li"><span>Starts</span>${date(S.c.start,x=>up(S.c,{start:x,saved:false}),'Start date','').replace('dt past','dt')}</div>`;
+const conf=(t,can,f,l='Confirm')=>`<div class="card" style="background:var(--t);gap:14px"><p class="b ac" style="font-size:17px" aria-live="polite">${t}</p>${can?`<button type="button" class="pri" ${on(f)}>${l}</button>`:''}</div>`;
+const pmu=t=>`<p class="s mu">${t}</p>`;
+// ---- backup: one file with everything. It carries the app code too when that has been changed, so a laptop shows the same figures ----
+const backupText=()=>{sync();return JSON.stringify({app:'Retina Tracker',schema:SCHEMA,version:VERSION,made:rng(TODAY,TODAY)+', '+clock(),data:JSON.parse(strip({visits:DB.visits,surg:DB.surg,rop:DB.rop,days:DAYS,kv:Object.fromEntries(KVK.map(k=>[k,D.kv[k]]))})),...(host.code&&host.code.custom?{code:host.code.text}:{})})};
+const makeBackup=()=>{S.c.bkd=TODAY;const n=new Date();host.download(`Retina Tracker backup ${rng(TODAY,TODAY)} ${pad(n.getHours())}-${pad(n.getMinutes())}.json`,backupText(),'application/json')};
+const useData=d=>{D=DB=fill(d);DAYS=D.days;LISTS=D.kv.lists;S.off=D.kv.off;S.hide=D.kv.hide;S.mode=D.kv.set.mode;pullSet();Object.assign(S.c,at(D.kv.fair,TODAY),{item:''});RU=Rules(D);S.v=blankV();S.g=blankG();S.draft={};S.r.ready={}};
+const restoreAll=d=>{const old=JSON.parse(strip(D)),swap=(x,m,undo)=>{useData(x);S.last={done:m,undo};say('saving','Saving');return host.replaceAll(JSON.parse(strip(D))).then(()=>{snapAll();say('saved',m,undo)},()=>{useData(JSON.parse(JSON.stringify(old)));snapAll();say('saved','Could not restore. Nothing was changed.')})};return swap(d,'Backup restored',()=>swap(old,'Changed back'))};
+const BAD='That is not a Retina Tracker backup. Nothing was changed.';
+const okRec=(l,...k)=>Array.isArray(l)&&l.every(x=>x&&typeof x.id==='string'&&typeof x.uhid==='string'&&/^\d{4}-\d\d-\d\d$/.test(x.date)&&k.every(n=>x[n]!==undefined));
+const parseBk=t=>{let d;try{d=JSON.parse(t)}catch(e){return{err:BAD}}const x=d&&d.data;if(!d||d.app!=='Retina Tracker'||!x)return{err:BAD};if(d.schema>SCHEMA)return{err:'This backup is from a newer version of the app. Update the app first.'};
+ return okRec(x.visits,'inv','tr','drugs')&&x.visits.every(v=>Array.isArray(v.tr)&&Array.isArray(v.inv)&&Array.isArray(v.drugs))&&okRec(x.surg,'type')&&okRec(x.rop,'drug')&&x.days&&x.kv&&Object.values(x.days).every(q=>Array.isArray(q.away)&&Array.isArray(q.notes))?{d}:{err:'This backup file is damaged. Nothing was changed.'}};
+// m: 0 restore over what is here, 1 first use on a new phone, 2 look at it on a laptop
+const readBk=(t,m)=>{const{d,err}=parseBk(t);if(err){up(S.c,{bkErr:err});return}S.c.bkErr='';if(m===2){if(host.openWith&&host.openWith(d))return;viewBk(d)}else if(m){S.gate=null;restoreAll(d.data);go('patient')}else open({t:'restore',d})};
+const MOD={
+ lists(){const c=S.c,L=LISTS[c.kind],pr=c.nw!==null&&PRICED.includes(c.kind),n=c.nw,known=n&&D.kv.prices[n.name.trim()],las=c.kind==='Lasers'||(c.kind==='ROP treatments'&&/laser/i.test(n?n.name:'')),ready=n&&n.name.trim()&&(!pr||known||(n.pay!==''&&(n.nof||n.free!=='')));
+  return `<div>${sel(c.kind,Object.keys(LISTS),k=>up(c,{kind:k,nw:null}),'List','','width:100%')}</div>`+box(L.map((x,i)=>`<div class="li" style="gap:4px"><span class="f1 ${S.off[c.kind+x]?'mu':''}">${esc(x)}</span><button type="button" class="ib mu" aria-label="Move ${esc(x)} up" ${on(()=>{if(i){[L[i-1],L[i]]=[L[i],L[i-1]];quiet()}})}>${ic('up',18)}</button>${sw(!S.off[c.kind+x],()=>{S.off[c.kind+x]=!S.off[c.kind+x];quiet()},x+' shown on the form')}</div>`).join(''))
+  +(n?`<section class="card"><label class="fld" for="nn"><span>New item</span><input id="nn" autocomplete="off" placeholder="Name" value="${esc(n.name)}" ${inp(e=>up(n,{name:e.value}))}></label>${pr&&!known?`<div>${priceRows(n,o=>up(n,o),las)}</div>`:known&&pr?pmu('Uses the price already set.'):''}<div class="row g8"><button type="button" class="sec f1" ${on(()=>up(c,{nw:null}))}>Cancel</button><button type="button" class="pri f1" ${ready?'':'disabled'} ${on(()=>{const x=n.name.trim();if(!L.includes(x)){L.push(x);if(pr&&!known)D.kv.prices[x]=[{from:DAY0,p:+n.pay,f:n.nof?null:+n.free,s:las?n.sit:1}];job(esc(x)+' added')}c.nw=null;render()})}>Add</button></div></section>`:`<button type="button" class="pill act" style="align-self:flex-start" ${on(()=>up(c,{nw:{name:'',pay:'',free:'',nof:false,sit:1}}))}>${ic('plus',18)}Add an item</button>`)+pmu('Hidden items stay in past figures.')},
+ prices(){const c=S.c,P=D.kv.prices,names=Object.keys(P);if(!P[c.item])pickPrice(names[0]);const l=P[c.item],o=at(l,c.start),ls=[...LISTS.Lasers,'PRP laser'].includes(c.item),f=c.nof?null:+c.free,ch=[+c.pay!==o.p&&rs(o.p)+' to '+rs(+c.pay),f!==o.f&&'Free '+rs(o.f)+' to '+rs(f),ls&&c.sit!==(o.s||1)&&'sittings '+(o.s||1)+' to '+c.sit].filter(Boolean).join(', '),can=ch&&!c.saved&&c.pay!==''&&(c.nof||c.free!=='');
+  return sel(c.item,names,x=>{pickPrice(x);render()},'Item','','width:100%')+box(priceRows(c,x=>up(c,{...x,saved:false}),ls)+starts())+conf(c.saved||(ch?`${esc(c.item)}: ${ch} from ${dm(c.start)}`:'No change yet'),can,()=>{const n=c.item,old=l,s=c.start;P[n]=[...l.filter(x=>x.from!==s),{from:s,p:+c.pay,f,s:c.sit}].sort((a,b)=>a.from.localeCompare(b.from));c.saved=`Saved. ${esc(n)} changes on ${dm(s)}.`;job('Price saved',()=>{P[n]=old;c.saved=false})})+pmu('Entries before this date keep the old price.')
+  +(l.length>1?grp(lab('Price history'),box([...l].reverse().map((x,i)=>`<div class="li"><div class="f1"><div class="b num">${rs(x.p)}</div><div>Free ${rs(x.f)}${ls?' · '+x.s+(x.s>1?' sittings':' sitting'):''}</div></div><span class="s mu">${x.from===DAY0?'From the start':'From '+dm(x.from)}</span>${x.from===DAY0?'':lk('Remove',()=>{const n=c.item,old=P[n];P[n]=old.filter(y=>y!==x);c.saved=false;job('Price removed',()=>{P[n]=old})})}</div>`).join(''))):'')},
+ presets(){const c=S.c,d=p=>[...p.inv,...p.tr.map(t=>trT(t)+(t.k==='Lasers'&&t.n>1?' x'+t.n:'')+(t.done?', done':'')),...p.drugs,p.gp&&'Gp'].filter(Boolean).join(' · ');return box(c.pres.length?c.pres.map(p=>`<div class="li"><div class="f1"><div class="b">${esc(p.n)}</div><div>${esc(d(p))}</div></div>${lk('Remove',()=>{const o=c.pres;c.pres=o.filter(x=>x!==p);job('Preset removed',()=>{c.pres=o})})}</div>`).join(''):'<div class="li mu">None</div>')+`<button type="button" class="pri" ${on(()=>go('patient'))}>Make a preset</button>`+pmu('Choose what you want on the patient form, then tap More and Save as preset. No UHID needed.')},
+ fair(){const c=S.c,was=at(D.kv.fair,c.start),u=k=>x=>up(c,{[k]:x,saved:false}),r=(l,s,k,by,m=0)=>li(l,step(c[k],u(k),by,m,'',l),s),ch=[['Medical officer',was.mo,c.mo],['Fellow',was.fe,c.fe],['Me',was.me,c.me],['Credit',was.cr,c.cr],['Band',was.ba,c.ba]].filter(x=>x[1]!==x[2]).map(x=>x[0]+': '+x[1]+' to '+x[2]).join(', ');
+  return box(r('Medical officer','Sees a full share','mo',.5)+r('Fellow','Expected to see half','fe',.25)+r('Me','I count as a medical officer','me',.5)+r('Opinion or ROP telescreening','Credit for each one','cr',.25)+r('Within band, %','Either side still counts as fair','ba',1)+starts())+conf(c.saved||(ch?ch+' from '+dm(c.start):'No change yet'),ch&&!c.saved,()=>{const old=D.kv.fair,s=c.start;D.kv.fair=[...old.filter(x=>x.from!==s),{from:s,mo:c.mo,fe:c.fe,me:c.me,cr:c.cr,ba:c.ba}].sort((a,b)=>a.from.localeCompare(b.from));c.saved='Saved. Starts '+dm(s)+'.';job('Fair share saved',()=>{D.kv.fair=old;c.saved=false})})+pmu('Days before this date keep the old rule.')},
+ dash(){const c=S.c,t=(id,l,k)=>`<label class="li" for="${id}"><span>${l}</span><input id="${id}" class="in f1" style="max-width:230px" autocomplete="off" value="${esc(c[k])}" ${inp(e=>{c[k]=e.value;auto()})}></label>`;return box(t('n1','Name','n1')+t('n2','Designation','n2'))+seg(['Workload','Excellence'],c.scr,x=>up(c,{scr:x}),'','Screen')+box(SHOWS[c.scr].map(l=>`<div class="li"><span>${l}</span>${sw(!S.hide[c.scr+l],()=>{S.hide[c.scr+l]=!S.hide[c.scr+l];quiet()},'Show '+l)}</div>`).join(''))+pmu('Hidden items leave the PDF too.')},
+ salary(){const c=S.c,mn=m=>MN[m.slice(5)-1]+' '+m.slice(0,4),l=[...c.sal].sort((a,b)=>b.m.localeCompare(a.m)),e=c.sed,rep=c.sal.find(x=>x.m===c.sm&&x!==e);
+  return `<section class="card">${e?`<b class="b">Edit ${mn(e.m)}</b>`:''}<label class="li" for="s1" style="padding:0"><span>Monthly salary, ₹</span><input id="s1" type="${c.salS?'text':'password'}" class="in" style="width:150px" inputmode="numeric" autocomplete="off" value="${esc(c.s1)}" ${inp(x=>up(c,{s1:digits(x.value,8)}))}></label><label class="li" for="sm" style="padding:0"><span>From</span><input id="sm" type="month" class="in" value="${c.sm}" ${inp(x=>x.value&&up(c,{sm:x.value}))}></label>${rep&&c.s1?`<p class="amb s b">This replaces the amount saved for ${mn(c.sm)}.</p>`:''}<div class="row g8">${e?`<button type="button" class="sec f1" ${on(()=>up(c,{sed:null,s1:''}))}>Cancel</button>`:''}<button type="button" class="pri f1" ${c.s1?'':'disabled'} ${on(()=>{const o=c.sal;c.sal=[...o.filter(x=>x!==e&&x!==rep),{m:c.sm,a:+c.s1}];c.sed=null;c.s1='';job('Salary saved',()=>{c.sal=o})})}>Save</button></div></section>`
+  +(l.length?grp(lab('Saved amounts',lk(c.salS?'Hide':'Show',()=>up(c,{salS:!c.salS}))),box(l.map((x,i)=>`<div class="li" style="gap:4px"><div class="f1"><div class="b num">${c.salS?'₹'+fmt(x.a):'••••••'}</div><div>From ${mn(x.m)}${i?', until '+mn(l[i-1].m):''}</div></div>${lk('Edit',()=>{up(c,{sed:x,s1:String(x.a),sm:x.m});toTop()})}<button type="button" class="ib mu" style="margin-right:-12px" aria-label="Delete ${mn(x.m)}" ${on(()=>{const o=c.sal;c.sal=o.filter(y=>y!==x);if(c.sed===x){c.sed=null;c.s1=''}job('Deleted',()=>{c.sal=o})})}>${ic('trash',18)}</button></div>`).join(''))):'')+`<div class="row g8 s mu">${ic('detail',18)}<span>Only in More detail. Never on Workload, Excellence or a PDF.</span></div>`},
+ backup(){const c=S.c;return box(li('Last backup',`<span class="b ${bkDue()?'amb':''}">${c.bkd?wd(c.bkd):'Never'}</span>`,c.bkd?bkText().replace(/^t/,'T'):''))+`<button type="button" class="pri" ${on(()=>{makeBackup();job('Backup saved to Downloads')})}>Back up now</button><button type="button" class="sec" ${on(()=>pickFile('.json,application/json',t=>readBk(t)))}>Restore from a backup</button>`+(c.bkErr?`<p role="alert" style="color:var(--red)">${c.bkErr}</p>`:'')+pmu('Everything is kept only on this phone. A backup makes one file in Downloads, with your entries and settings. Copy it to your laptop and open it there. The file holds patient UHIDs, so keep it safe.')},
+ hours(){const c=S.c,t=(id,l,k)=>`<label class="li" for="${id}"><span>${l}</span><input id="${id}" type="time" class="in num" value="${c[k]}" ${inp(e=>{c[k]=e.value;auto()})}></label>`,r=(l,s,k,by,m)=>li(l,step(c[k],x=>{c[k]=x;auto()},by,m,'',l),s);return grp(lab('Work hours'),box(t('h1','Work starts','h1')+t('h2','Work ends','h2')+t('h3','Ask if I started late after','h3')))+grp(lab('After surgery'),box(r('Show on the post-op list','Days after surgery','po',1,1)+r('Too soon to count as back','Days after surgery','pod',1,0)+r('List as not back after','Months after surgery','fu',1,1)))+grp(lab('Exam times to ignore'),box(r('Exams shorter than','Seconds','mi',10,0)+r('Re-exams shorter than','Seconds','mr',10,0)+r('Gaps between patients shorter than','Seconds','mg',10,0)+r('Exams longer than','Minutes','ig',5,5)))+grp(lab('Backup'),box(r('Remind me after',c.rd?'Days without a backup':'Reminder is off','rd',1,0)))}
+};
+function viewConfig(){const c=S.c,m=MODS.find(x=>x[0]===(c.mod||(S.wide?'lists':''))),sub=(k,s)=>k==='presets'?S.c.pres.length+(S.c.pres.length===1?' preset':' presets'):k==='backup'?(S.c.bkd?'Last: '+bkText():'Never backed up'):k==='app'?'Version '+VERSION:s;
+ const menu=box(MODS.map(([k,l,s])=>`<button type="button" class="li" ${S.wide&&m[0]===k?'aria-current="true" style="color:var(--a)"':''} ${on(()=>S.wide?up(c,{mod:k,saved:false,nw:null}):go('configure/'+k))}><div class="f1"><div class="b">${l}</div><div>${sub(k,s)}</div></div><span class="mu">${ic('right',18)}</span></button>`).join(''));
+ if(S.wide)return{body:`<header class="hd"><h1>Configure</h1></header><div class="two"><div>${menu}</div><section class="col"><h2 style="font-size:20px;font-weight:600;color:var(--ink)">${m[1]}</h2>${MOD[m[0]]()}</section></div>`};
+ return{body:m?`<header class="hd"><button type="button" class="ib" aria-label="Back to Configure" ${on(()=>history.length>1&&S.deep?history.back():go('configure'))}>${ic('back',24)}</button><h1>${m[1]}</h1></header>`+MOD[m[0]]():`<header class="hd">${kebab()}<h1>Configure</h1></header>`+menu}}
+// ---- first use, and opening a backup on a laptop ----
+const pickFile=(acc,cb)=>{const i=document.createElement('input');i.type='file';i.accept=acc;i.onchange=()=>i.files[0]&&i.files[0].text().then(cb);i.click()};
+const viewBar=()=>S.view?`<div class="note i" style="align-items:center;padding:6px 8px 6px 16px"><span class="f1"><b class="b">Viewing backup from ${esc(S.view.made)}</b><br><span class="s">View only</span></span><button type="button" class="pill act" ${on(()=>{S.view=null;useData(emptyData());S.gate='open';render();toTop()})}>Close</button></div>`:'';
+const viewBk=d=>{useData(d.data);S.view={made:d.made};S.gate=null;go('workload')};
+const gp=(t,s,x)=>`<div class="gate">${iris(84)}<div><h1>${t}</h1>${s?`<p class="mu">${s}</p>`:''}</div>${x}</div>`;
+const GATE={
+ install:()=>gp('Retina Tracker','Put the app on this phone. You need internet once, for this step only.',`<button type="button" class="pri" ${on(()=>{host.install().then(ok=>{if(ok){S.inst=1;render()}})})}>Install</button>${S.inst?'<p class="b ac" role="status">Installing. Open Retina Tracker from your home screen in a moment.</p>':''}<div class="card" style="text-align:left"><b class="b">Nothing happens when you tap Install?</b><ol><li>Tap the three dots at the top right of Chrome.</li><li>Tap <b class="b">Add to Home screen</b>.</li><li>Open Retina Tracker from your home screen.</li></ol></div>${lk('Continue in the browser instead',()=>{S.gate='choose';render()})}<p class="s mu">Your entries stay on this phone. Nothing is sent anywhere.</p>`),
+ choose:()=>gp('Welcome','Are you new here, or moving from another phone?',`<button type="button" class="pri" ${on(()=>{S.gate='name';render()})}>Start fresh</button><button type="button" class="sec" ${on(()=>pickFile('.json,application/json',t=>readBk(t,1)))}>Restore a backup</button>${S.c.bkErr?`<p role="alert" class="s" style="color:var(--red)">${S.c.bkErr}</p>`:''}`),
+ name:()=>gp('Your name','It goes on the PDFs you share. You can change it later.',`<div class="card" style="text-align:left"><label class="fld" for="gn1"><span>Name</span><input id="gn1" autocomplete="off" placeholder="Dr." value="${esc(S.gn||'')}" ${inp(e=>up(S,{gn:e.value}))}></label><label class="fld" for="gn2"><span>Designation</span><input id="gn2" autocomplete="off" placeholder="Optional" value="${esc(S.gd||'')}" ${inp(e=>up(S,{gd:e.value}))}></label></div><button type="button" class="pri" ${on(()=>{if(S.gn)S.c.n1=S.gn.trim();if(S.gd)S.c.n2=S.gd.trim();S.gate=null;go('patient');job(S.gn?'Welcome':'Ready to log')})}>${S.gn&&S.gn.trim()?'Start':'Skip for now'}</button>`),
+ open:()=>gp('Open a backup','See your reports on this laptop. You log patients on your phone.',`<button type="button" class="pri" ${on(()=>pickFile('.json,application/json',t=>readBk(t,2)))}>Choose the backup file</button>${S.c.bkErr?`<p role="alert" class="s" style="color:var(--red)">${S.c.bkErr}</p>`:''}<p class="s mu">To make one: on the phone, open Configure, then Backup. The file is only read here. Nothing is saved on this laptop.</p>`)};
+// ---- app code: share it, try a changed one on a copy of the entries, go back ----
+POP.code=s=>{const n=`${fmt(DB.visits.length)} visits and ${fmt(DB.surg.length+DB.rop.length)} operations`,cv=esc((host.code&&host.code.version)||VERSION),
+  run=t=>{makeBackup();relink();flush().catch(()=>{});s.k='check';render();host.check(t).then(r=>{if(S.sheet!==s)return;s.r=r;s.text=t;s.k=r.ok?'ok':'bad';render()})};
+ if(s.k==='check')return top('Checking the new version')+`<div class="state" style="min-height:220px" role="status">${iris(76)}<span>Trying it on a copy of your entries</span></div>`;
+ if(s.k==='bad')return top('This version didn’t pass')+`<p role="alert">It was not loaded. <b class="b">Nothing changed.</b> You are still on version ${cv}.</p><div class="card"><div class="s mu">Tell the assistant this, and ask it to fix the file:</div><div class="s" style="overflow-wrap:anywhere">${esc(s.r.err)}</div></div><button type="button" class="pri" ${on(close)}>Close</button>`;
+ if(s.k==='ok'){const v=esc(s.r.version),same=s.r.version===host.code.version;return top(`Version ${v} opens correctly`)+box(li('Entries found',`<span class="b" style="text-align:right">${n}</span>`)+li('Now','<span class="b">Version '+cv+'</span>')+li('Backup','<span class="b">Made today</span>'))+(same?'<p class="amb">It has the same version number as the one you are using.</p>':'')+`<p>This check cannot tell if the figures are right. After loading, compare a report you know well.</p><div class="foot"><button type="button" class="sec" ${on(close)}>Not now</button><button type="button" class="pri" ${on(()=>{CHAIN.then(()=>host.useCode(s.text,s.r.version))})}>Use version ${v}</button></div>`}
+ if(s.k==='back')return top(`Go back to version ${esc(host.code.previous)}?`)+`<p>Your entries stay as they are.</p><div class="foot"><button type="button" class="sec" ${on(close)}>Cancel</button><button type="button" class="pri" ${on(()=>{CHAIN.then(()=>host.goBack())})}>Go back</button></div>`;
+ return top('Load a new version','A backup is made first, so you can always return to today.')+(s.link?`<button type="button" class="pri wrap" ${on(()=>host.linkCode().then(run))}>Make a backup and check version ${esc(host.code.link)}</button>`:`<button type="button" class="pri wrap" ${on(()=>pickFile('',run))}>Choose the file and make a backup</button>`)};
+MOD.app=()=>{const c=host.code||{version:VERSION};return box(li('This version',`<span class="b">${esc(c.version)}</span>`,c.custom?'Your own changed version':''))+`<button type="button" class="pri" ${on(()=>{host.download('Retina Tracker app code '+c.version+'.txt',c.text,'text/plain');say('saved','App code saved to Downloads')})}>Share app code</button><button type="button" class="sec" ${on(()=>open({t:'code',k:''}))}>Load new version</button>${c.previous?`<button type="button" class="sec" ${on(()=>open({t:'code',k:'back'}))}>Go back to version ${esc(c.previous)}</button>`:''}${c.link?`<div class="note i" style="align-items:center;padding:6px 8px 6px 16px"><span class="f1">Version ${esc(c.link)} is available from the app’s link</span><button type="button" class="pill act" ${on(()=>open({t:'code',k:'',link:1}))}>Check it</button></div>`:''}`+pmu('Share app code to change it on a laptop with Claude or another assistant. The file has the instructions in it, and no patient entries.')};
+const LOGN=[['patient','Patient'],['surgery','Surgery'],['day','My day']],REPN=[['workload','Workload'],['excellence','Excellence'],['detail','More detail']];
+const sec=r=>LOGN.some(x=>x[0]===r)?'log':REPN.some(x=>x[0]===r)?'report':'configure';
+POP.menu=()=>'';
+const drawer=()=>`<div class="scrim" data-scrim><div class="drawer" role="dialog" aria-modal="true" aria-label="Menu"><div class="row" style="margin-bottom:8px"><span class="f1 b" style="font-size:18px;padding-left:12px">Retina Tracker</span><button type="button" class="ib" aria-label="Close" ${on(close)}>${ic('close',20)}</button></div>${[['log','Log','Patients, surgery, my day','patient'],['report','Report','Workload, excellence','workload'],['configure','Configure',bkDue()?'Last backup '+bkText():'Lists, prices, backup','configure']].map(([k,l,s,r])=>`<button type="button" class="nav" ${sec(S.route)===k?'aria-current="page"':''} ${on(()=>go(S.lastIn&&S.lastIn[k]||r))}>${ic(k==='report'?'workload':k,24)}<span>${l}<small>${s}</small></span></button>`).join('')}</div></div>`;
+const V={patient:viewPatient,surgery:viewSurgery,day:viewDay,workload:viewReport,excellence:viewReport,detail:viewReport,configure:viewConfig};
+function html(){H=[];if(S.gate)return`<main id="m-gate"><div class="page">${GATE[S.gate]()}</div></main>`+statbar()+(S.sheet?sheet(POP[S.sheet.t](S.sheet)):'');const v=V[S.route](),s=sec(S.route);
+ const tabs=s==='log'?LOGN:s==='report'?REPN:null;
+ const main=`<main id="m-${S.route}-${S.c.mod}"><div class="page">${v.body}</div></main>`;
+ const ov=S.sheet?(S.sheet.t==='menu'?drawer():sheet(POP[S.sheet.t](S.sheet))):'';
+ if(!S.wide)return main+statbar()+(v.foot||'')+(tabs?`<nav class="tabs" aria-label="${s==='log'?'Log':'Report'}">${tabs.map(([k,l])=>`<a href="#${k}" ${k===S.route?'aria-current="page"':''}>${ic(k,23)}<span>${l}</span></a>`).join('')}</nav>`:'')+ov;
+ const nav=([k,l])=>`<a class="nav" href="#${k}" ${k===S.route?'aria-current="page"':''}>${ic(k,22)}<span class="f1">${l}</span></a>`;
+ return `<nav class="rail" aria-label="Main"><div class="nm">Retina Tracker</div>${S.view?'':`<h2 style="padding-top:0">Log</h2>${LOGN.map(nav).join('')}`}<h2${S.view?' style="padding-top:0"':''}>Report</h2>${REPN.map(nav).join('')}${S.view?'':`<div style="height:14px"></div>${nav(['configure','Configure'])}`}</nav>`+main+statbar()+ov}
+
+const app=el;let opener=null,had=false,busy=false;
+const morph=(a,b)=>{if(a.nodeType!==b.nodeType||a.nodeName!==b.nodeName||a.id!==b.id){a.replaceWith(b);return}
+ if(a.nodeType===3){if(a.data!==b.data)a.data=b.data;return}if(a.nodeType!==1)return;
+ for(const x of[...a.attributes])if(!b.hasAttribute(x.name))a.removeAttribute(x.name);
+ for(const x of b.attributes)if(a.getAttribute(x.name)!==x.value)a.setAttribute(x.name,x.value);
+ kids(a,[...b.childNodes]);if((a.nodeName==='INPUT'||a.nodeName==='SELECT')&&a.value!==b.value)a.value=b.value};
+const kids=(a,n)=>{const o=[...a.childNodes];n.forEach((x,i)=>o[i]?morph(o[i],x):a.append(x));o.slice(n.length).forEach(x=>x.remove())};
+function render(){const t=document.createElement('template');t.innerHTML=html();if(app.className!=='app '+(S.wide?'wide':'narrow'))app.className='app '+(S.wide?'wide':'narrow');
+ kids(app,[...t.content.childNodes]);
+ const d=app.querySelector('[role=dialog]');if(d&&!had){d.tabIndex=-1;d.focus()}if(!d&&had&&opener&&opener.isConnected)opener.focus({preventScroll:true});had=!!d}
+function open(s){opener=document.activeElement;const was=S.sheet;S.sheet=s;if(!was&&!host.trial)try{history.pushState({sh:1},'')}catch(e){}render()}
+function close(){if(!S.sheet)return;S.sheet=null;render();if(!host.trial&&history.state&&history.state.sh){pend=1;history.back()}}
+function setRoute(r){const[a,b='']=r.split('/');let k=V[a]?a:'patient';if(S.view&&sec(k)!=='report')k='workload';if(k==='configure')S.c.mod=MOD[b]?b:'';const ch=k!==S.route;S.route=k;S.lastIn=S.lastIn||{};S.lastIn[sec(k)]=k;if(ch){if(k==='day'&&!S.keepD)S.d=TODAY;S.keepD=0}if(sec(k)==='report'&&(ch||!S.r.ready[k])&&!S.r.load)enterR()}
+let pend=0,queued=null;
+function go(r,sh){if(pend){queued=[r,sh];return}const was=S.sheet;S.sheet=null;had=false;opener=null;try{host.trial?0:(was&&history.state&&history.state.sh)?history.replaceState(null,'','#'+r):location.hash.slice(1)!==r&&history.pushState(null,'','#'+r)}catch(e){}S.deep=1;setRoute(r);if(sh)open(sh);else{render();toTop()}}
+function toTop(){const m=app.querySelector('main');if(m)m.scrollTop=0;scrollTo(0,0)}
+listen(window,'popstate',()=>{if(pend){pend=0;if(queued){const q=queued;queued=null;go(...q);return}render();return}S.sheet=null;setRoute(decodeURIComponent(location.hash.slice(1)));render()});
+listen(document,'click',e=>{const a=e.target.closest('a[href^="#"]');if(a){e.preventDefault();go(a.getAttribute('href').slice(1));return}
+ const h=e.target.closest('[data-h]');if(h){if(!h.disabled)H[h.dataset.h](h);return}if(e.target.hasAttribute&&e.target.hasAttribute('data-scrim'))close()});
+listen(document,'input',e=>{const i=e.target.dataset&&e.target.dataset.i;if(i!==undefined)H[i](e.target)});
+listen(document,'keydown',e=>{if(!S.sheet)return;if(e.key==='Escape')close();if(e.key==='Tab'){const f=[...app.querySelectorAll('[role=dialog] button,[role=dialog] input,[role=dialog] select')].filter(x=>!x.disabled);if(!f.length)return;const a=f[0],z=f[f.length-1];if(e.shiftKey&&(document.activeElement===a||document.activeElement.getAttribute('role')==='dialog')){e.preventDefault();z.focus()}else if(!e.shiftKey&&document.activeElement===z){e.preventDefault();a.focus()}}});
+let hid=0;listen(document,'visibilitychange',()=>{if(document.hidden){hid=Date.now();S.r.mon=S.r.sal=false;saveDraft();flush().catch(()=>{})}else{tick(); if(Date.now()-hid>6e4&&sec(S.route)==='report'&&!S.r.load)loadR('change')}});
+listen(window,'beforeunload',e=>{if(S.q&&!S.view){e.preventDefault();e.returnValue=''}});
+const fit=()=>{const w=innerWidth>=960&&!phone;if(w!==S.wide){S.wide=w;render()}};listen(window,'resize',fit);
+// ---- the date moves on if the app is left open overnight; a half-filled form is kept if the phone closes the app ----
+function tick(){const n=ymdOf(Date.now());if(n===TODAY)return;const old=TODAY;TODAY=n;[S.v,S.g,S.draft.v,S.draft.g,S.draft.other].forEach(f=>{if(f&&!f.id&&f.date===old)f.date=n});if(S.d===old)S.d=n;if(CD.t===old)CD.t=n;S.asked='';relink();render()}
+const saveDraft=()=>{if(!S.view&&!S.gate&&!host.trial)host.draft({day:TODAY,v:fresh(S.v)?S.v:null,g:fresh(S.g)?S.g:null})};
+let DT;for(const k of['input','click'])listen(document,k,()=>{clearTimeout(DT);DT=setTimeout(saveDraft,400)});
+if(opt.draft&&opt.draft.day===TODAY){if(opt.draft.v)S.v={...blankV(),...opt.draft.v};if(opt.draft.g)S.g={...blankG(),...opt.draft.g}}
+const TICK=setInterval(tick,30000);sig.addEventListener('abort',()=>{clearInterval(TICK);[T0,T1,T2,T4,T5].forEach(clearTimeout)});
+
+S.wide=innerWidth>=960&&!phone;
+const first=!data;
+if(opt.view){S.view={made:opt.view.made};S.route='workload'}
+else if(!host.trial&&host.mode==='laptop')S.gate='open';
+else if(first)S.gate=host.installed?'choose':'install';
+setRoute(host.trial||S.gate?'patient':decodeURIComponent(location.hash.slice(1)));render();
+if(opt.flash)say('saved',opt.flash);
+// used by the version check: draw every screen once, on a copy of the entries
+const drawAll=()=>{const n=[];S.gate=null;for(const w of[false,true]){S.wide=w;for(const r of Object.keys(V)){S.route=r;S.sheet=null;S.r.ready={workload:1,excellence:1,detail:1};S.r.load=null;S.r.err=false;
+   if(r==='configure')for(const[k]of MODS){S.c.mod=k;render();n.push(app.innerHTML.length)}else if(sec(r)==='report'){for(const p of PER){S.r.per=S.r.xper=p;S.r.yoy=S.r.money=S.r.mon=S.r.sal=true;render();if(S.r.err)throw Error(r+' could not be drawn for '+p);n.push(app.innerHTML.length)}}else{render();n.push(app.innerHTML.length)}}}
+  for(const w of['Workload','Excellence'])for(const p of PER)pdf(w,p);
+  const v=DB.visits[DB.visits.length-1],g=DB.surg[DB.surg.length-1];S.wide=false;if(v){edit('v',v);render()}if(g){edit('s',g);render()}
+  return n.length};
+return{stop(){ac.abort();app.textContent=''},drawAll,counts:()=>[DB.visits.length,DB.surg.length,DB.rop.length,Object.keys(DAYS).length],S,data:()=>D,rules:()=>RU,backupText,job,touch}}
+
+// ============ PART 7: tests. Made-up entries with known answers. Returns a list of problems (empty = fine). ============
+function selfTest(){const bad=[],near=(a,b)=>Math.abs(a-b)<.005,is=(n,a,b)=>{if(!(a===b||(typeof b==='number'&&typeof a==='number'&&near(a,b))))bad.push(`${n}: expected ${b}, got ${a}`)};
+ const d='2026-03-10',n='2026-03-11',at0=(day,hm)=>msAt(day,hm),V=(id,uhid,date,o)=>({id,uhid,date,time:'09:00',ts:at0(date,'09:00')+(+id.slice(1))*1000,pay:'Paying',pin:'',inv:[],tr:[],drugs:[],ind:false,rop:false,gp:false,vaR:'Not taken',vaL:'Not taken',note:'',star:false,...o});
+ const D=fill(emptyData());D.kv.set.sal=[{m:'2026-01',a:31000}];
+ D.kv.prices.Avastin=[{from:'2026-01-01',p:1000,f:null,s:1},{from:n,p:2000,f:500,s:1}];D.kv.prices.OCT=[{from:'2026-01-01',p:100,f:40,s:1}];D.kv.prices.PRP=[{from:'2026-01-01',p:300,f:100,s:2}];D.kv.prices.Vitrectomy=[{from:'2026-01-01',p:5000,f:900,s:1}];
+ D.visits=[V('v1','1111111111',d,{inv:['OCT'],startAt:at0(d,'09:00'),sec:300,reLog:[{t:at0(d,'11:00'),x:120}]}),V('v2','2222222222',d,{startAt:at0(d,'09:07'),sec:240,tr:[tr('Injections','Avastin','B',false)]}),
+  V('v3','1111111111',d,{startAt:at0(d,'12:00'),sec:180}),V('v4','3333333333',d,{pay:'Free',inv:['OCT'],tr:[tr('Injections','Avastin','R',true)],startAt:at0(d,'09:15'),sec:20}),
+  V('v5','4444444444',d,{tr:[{...tr('Lasers','PRP','L',true,2),dd:n}],vaL:'6/60'}),V('v6','5555555555',d,{tr:[tr('Surgeries','Vitrectomy','R',false)],vaR:'6/36'})];
+ D.surg=[{id:'s1',uhid:'5555555555',date:n,ts:1,pay:'Paying',type:'Vitrectomy',eye:'R',dx:'RRD',star:true,res:{va:'6/12',c:'None',re:'No'}},{id:'s2',uhid:'6666666666',date:n,ts:2,pay:'Free',type:'Vitrectomy',eye:'L',dx:'VH',star:false,res:{va:'6/18',c:'Raised IOP',re:'Yes'}}];
+ D.days[d]={op:4,rop:'2',tot:'100',mo:4,fe:4,emr:'9',notes:[],away:[{k:'Left',r:'OT',f:'10:00',to:'10:30',a:'40',b:'60'}]};
+ D.days[n]={op:0,rop:'',tot:'50',mo:4,fe:4,emr:'',notes:[],away:[{k:'Left',r:'OT',f:'10:00',to:'11:00',a:'',b:''}]};
+ const R=Rules(D),s=R.sum(d,n),m=R.money(d,n),x=R.record(d,n);
+ is('patients seen',s.seen,5);is('re-exams',s.re,2);is('days counted',s.cnt,1);is('days left out',s.left,1);
+ is('fair share',R.dayShare(d,5).exp,80/6);is('workload ratio',s.ratio,5/(80/6));is('with opinions',s.ratioC,8/(80/6));is('me against others',s.vs,5/(75/5)*100);
+ is('exam time',s.exA,270);is('re-exam time',s.rtA,150);is('time between patients',s.btA,(120+240)/2);
+ is('OPD advised, paying',m.adv[0][0],100+2000+600+5000);is('OPD advised, free',m.adv[0][1],40);is('surgery advised once',m.adv[1][0],0);is('surgery, free',m.adv[1][1],900);
+ is('confirmed',m.conT,100+40+600+5000+900);is('laser confirmed on its day',R.money(n,n).con[0][0],600);is('salary for two days',R.salary(d,n),2000);
+ is('complications',x.cp,50);is('repeat surgery',x.rpp,50);is('vision before',R.LOW[x.vS.a],'6/36');is('vision after',R.LOW[x.vS.b],'6/12');is('notable cases',x.nc.length,1);is('injections advised',x.inj,2);
+ is('time away',R.awaySum(d,n,at0(n,'20:00')).OT.min,90);is('missed',R.awaySum(d,n,at0(n,'20:00')).OT.miss,20);
+ is('last financial year',span('Last financial year','2026-12-27','2025-09-01').join(),'2025-04-01,2026-03-31');is('a month before 31 March',moveM('2026-03-31',-1),'2026-02-28');
+ return bad}
+
+window.RetinaApp={version:VERSION,schema:SCHEMA,selfTest,start,Rules,fill,span,emptyData,PER};
+})();
+
