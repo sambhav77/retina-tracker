@@ -1,21 +1,17 @@
 /* =====================================================================
    RETINA TRACKER: APP CODE                     (this one file is the app)
 
-   FOR THE DOCTOR
-   Give this whole file to Claude or another AI assistant, say what you want
-   changed, and ask for the complete changed file back. On the phone open
-   Configure, App code, Load new version. Your entries are kept separately
-   and are not in this file. Never paste patient details into the chat.
-
-   FOR THE AI ASSISTANT: RULES
-   1. Return the complete file, in one piece, as plain text. No other files.
-   2. Raise VERSION below (1.0 to 1.1) with every change.
+   FOR THE AI ASSISTANT: RULES   (AGENTS.md says how to publish a change)
+   1. This is the only file to change. Keep it as one complete file.
+   2. Raise VERSION below (1.1 to 1.2) with every change, also when going back
+      to older code, and say in NEWS, in one plain sentence, what is new.
    3. Do NOT change SCHEMA, or rename or remove any stored field (see STORED
       DATA). To store something new, add an optional field and treat a missing
       value as "not recorded", because old entries will not have it.
    4. No internet: no fetch, no outside scripts, fonts, images or analytics.
       The phone blocks them. Never open or alter browser storage directly.
-      Saving goes only through job(), as described in SAVING.
+      Saving goes only through job(), as described in SAVING. Only host.latest()
+      reaches out, to fetch newer app code. Keep the Sync button working.
    5. Never put patient data, sample patients or passwords in this file.
    6. Figures are worked out in PART 2 only. If the doctor did not ask for a
       figure to change, do not touch PART 2. If they did, add a test in PART 7
@@ -56,7 +52,8 @@
    ===================================================================== */
 (function(){
 'use strict';
-const VERSION='1.0',SCHEMA=1;
+const VERSION='1.1',SCHEMA=1;
+const NEWS='New: a Sync button that gets the latest version of the app.';
 
 // ============ PART 1: look and starting values ============
 const CSS=`:root{--g:#F4F6F6;--w:#FFFFFF;--ink:#17252C;--mu:#56656D;--ln:#E1E7E8;--a:#1D5C6C;--t:#DFECEF;--at:#7A4E0E;--ab:#F8F0E1;--seg:#E8EDEE;--red:#9A3B32}
@@ -748,8 +745,8 @@ function pdf(w,p){const h=S.hide,v=l=>!h[w+l],show=w==='Workload'?{seen:v('Patie
  S.lastPdf=makePDF(w,{name:S.c.n1,role:S.c.n2,money:S.r.money,show,R,X:R.x,LOW:RU.LOW,six:{...six(),M:MO().map(mN)},Y:S.r.yoy?yoyT(w,p,l=>h[w+l]):null});
  host.download(w+' '+(p==='Custom dates'?rng(CD.f,CD.t):p==='All time'?'to '+rng(R.t,R.t):rng(R.f,R.t))+'.pdf',S.lastPdf,'application/pdf')}
 
-// ============ PART 6: configure, first use, app code, moving between screens ============
-const MODS=[['lists','Lists','Treatments, investigations, drugs'],['prices','Prices','Paying, Free, sittings'],['presets','Quick presets',''],['fair','Fair share','How each doctor counts'],['dash','Dashboard and PDF','Name, what to show'],['salary','Salary','Private'],['backup','Backup',''],['hours','Advanced','Hours, timings, reminders'],['app','App code','']];
+// ============ PART 6: configure, first use, app updates, moving between screens ============
+const MODS=[['lists','Lists','Treatments, investigations, drugs'],['prices','Prices','Paying, Free, sittings'],['presets','Quick presets',''],['fair','Fair share','How each doctor counts'],['dash','Dashboard and PDF','Name, what to show'],['salary','Salary','Private'],['backup','Backup',''],['hours','Advanced','Hours, timings, reminders'],['app','App updates','']];
 const PRICED=['Injections','Lasers','Surgeries','Investigations','ROP treatments'],rs=n=>n==null?'not offered':'₹'+fmt(n);
 const SHOWS={Workload:['Patients seen','Me vs others','Surgeries','Exams and re-exams','ROP','Time away','EMR count'],Excellence:['Surgeries by type','Surgeries by diagnosis','Injections and lasers','ROP','Vision before and after','Complications','Notable cases','Opinions']};
 const priceRows=(o,put,laser)=>lin('pp','Paying, ₹',nin('pp',o.pay,x=>put({pay:x}),'–',120,7))+`<div class="li"><label for="pf">Free, ₹</label>${o.nof?'<span class="mu">Not offered</span>':nin('pf',o.free,x=>put({free:x}),'–',120,7)}</div><div class="li"><span class="f1"><span>Offered to Free patients</span></span>${sw(!o.nof,()=>put({nof:!o.nof}),'Offered to Free patients')}</div>${laser?`<div class="li"><span>Usual sittings</span>${step(o.sit,n=>put({sit:n}),1,1,'','Sittings')}</div>`:''}`;
@@ -799,15 +796,17 @@ const GATE={
  choose:()=>gp('Welcome','Are you new here, or moving from another phone?',`<button type="button" class="pri" ${on(()=>{S.gate='name';render()})}>Start fresh</button><button type="button" class="sec" ${on(()=>pickFile('.json,application/json',t=>readBk(t,1)))}>Restore a backup</button>${S.c.bkErr?`<p role="alert" class="s" style="color:var(--red)">${S.c.bkErr}</p>`:''}`),
  name:()=>gp('Your name','It goes on the PDFs you share. You can change it later.',`<div class="card" style="text-align:left"><label class="fld" for="gn1"><span>Name</span><input id="gn1" autocomplete="off" placeholder="Dr." value="${esc(S.gn||'')}" ${inp(e=>up(S,{gn:e.value}))}></label><label class="fld" for="gn2"><span>Designation</span><input id="gn2" autocomplete="off" placeholder="Optional" value="${esc(S.gd||'')}" ${inp(e=>up(S,{gd:e.value}))}></label></div><button type="button" class="pri" ${on(()=>{if(S.gn)S.c.n1=S.gn.trim();if(S.gd)S.c.n2=S.gd.trim();S.gate=null;go('patient');job(S.gn?'Welcome':'Ready to log')})}>${S.gn&&S.gn.trim()?'Start':'Skip for now'}</button>`),
  open:()=>gp('Open a backup','See your reports on this laptop. You log patients on your phone.',`<button type="button" class="pri" ${on(()=>pickFile('.json,application/json',t=>readBk(t,2)))}>Choose the backup file</button>${S.c.bkErr?`<p role="alert" class="s" style="color:var(--red)">${S.c.bkErr}</p>`:''}<p class="s mu">To make one: on the phone, open Configure, then Backup. The file is only read here. Nothing is saved on this laptop.</p>`)};
-// ---- app code: share it, try a changed one on a copy of the entries, go back ----
-POP.code=s=>{const n=`${fmt(DB.visits.length)} visits and ${fmt(DB.surg.length+DB.rop.length)} operations`,cv=esc((host.code&&host.code.version)||VERSION),
-  run=t=>{makeBackup();relink();flush().catch(()=>{});s.k='check';render();host.check(t).then(r=>{if(S.sheet!==s)return;s.r=r;s.text=t;s.k=r.ok?'ok':'bad';render()})};
- if(s.k==='check')return top('Checking the new version')+`<div class="state" style="min-height:220px" role="status">${iris(76)}<span>Trying it on a copy of your entries</span></div>`;
- if(s.k==='bad')return top('This version didn’t pass')+`<p role="alert">It was not loaded. <b class="b">Nothing changed.</b> You are still on version ${cv}.</p><div class="card"><div class="s mu">Tell the assistant this, and ask it to fix the file:</div><div class="s" style="overflow-wrap:anywhere">${esc(s.r.err)}</div></div><button type="button" class="pri" ${on(close)}>Close</button>`;
- if(s.k==='ok'){const v=esc(s.r.version),same=s.r.version===host.code.version;return top(`Version ${v} opens correctly`)+box(li('Entries found',`<span class="b" style="text-align:right">${n}</span>`)+li('Now','<span class="b">Version '+cv+'</span>')+li('Backup','<span class="b">Made today</span>'))+(same?'<p class="amb">It has the same version number as the one you are using.</p>':'')+`<p>This check cannot tell if the figures are right. After loading, compare a report you know well.</p><div class="foot"><button type="button" class="sec" ${on(close)}>Not now</button><button type="button" class="pri" ${on(()=>{CHAIN.then(()=>host.useCode(s.text,s.r.version))})}>Use version ${v}</button></div>`}
- if(s.k==='back')return top(`Go back to version ${esc(host.code.previous)}?`)+`<p>Your entries stay as they are.</p><div class="foot"><button type="button" class="sec" ${on(close)}>Cancel</button><button type="button" class="pri" ${on(()=>{CHAIN.then(()=>host.goBack())})}>Go back</button></div>`;
- return top('Load a new version','A backup is made first, so you can always return to today.')+(s.link?`<button type="button" class="pri wrap" ${on(()=>host.linkCode().then(run))}>Make a backup and check version ${esc(host.code.link)}</button>`:`<button type="button" class="pri wrap" ${on(()=>pickFile('',run))}>Choose the file and make a backup</button>`)};
-MOD.app=()=>{const c=host.code||{version:VERSION};return box(li('This version',`<span class="b">${esc(c.version)}</span>`,c.custom?'Your own changed version':''))+`<button type="button" class="pri" ${on(()=>{host.download('Retina Tracker app code '+c.version+'.txt',c.text,'text/plain');say('saved','App code saved to Downloads')})}>Share app code</button><button type="button" class="sec" ${on(()=>open({t:'code',k:''}))}>Load new version</button>${c.previous?`<button type="button" class="sec" ${on(()=>open({t:'code',k:'back'}))}>Go back to version ${esc(c.previous)}</button>`:''}${c.link?`<div class="note i" style="align-items:center;padding:6px 8px 6px 16px"><span class="f1">Version ${esc(c.link)} is available from the app’s link</span><button type="button" class="pill act" ${on(()=>open({t:'code',k:'',link:1}))}>Check it</button></div>`:''}`+pmu('Share app code to change it on a laptop with Claude or another assistant. The file has the instructions in it, and no patient entries.')};
+// ---- app updates: Sync gets the newest code, tries it on a copy of the entries, then switches ----
+const doSync=()=>{const s={t:'code',k:'get'},on1=()=>S.sheet===s,bad=(k,e)=>{if(on1()){s.k=k;s.err=String(e&&e.message||e);render()}};open(s);
+ host.latest().then(t=>{if(!on1())return;if(!t){s.k='same';render();return}
+  s.k='check';makeBackup();relink();render();return flush().then(()=>host.check(t)).then(r=>{if(!on1())return;if(!r.ok){bad('bad',r.err);return}return CHAIN.then(()=>host.useCode(t,r.version))})}).catch(e=>bad('off',e))};
+POP.code=s=>{const cv=esc((host.code&&host.code.version)||VERSION),shut=`<button type="button" class="pri" ${on(close)}>Close</button>`;
+ if(s.k==='get'||s.k==='check')return top('Syncing')+`<div class="state" style="min-height:220px" role="status">${iris(76)}<span>${s.k==='get'?'Looking for a newer version':'Backup made. Trying the new version on a copy of your entries'}</span></div>`;
+ if(s.k==='same')return top('You have the latest version')+`<p>Version ${cv}. A change can take a few minutes to arrive here after it is made.</p>`+shut;
+ if(s.k==='off')return top('Sync didn’t finish')+`<p role="alert">${esc(s.err)}</p><p>You are still on version ${cv}.</p><button type="button" class="pri" ${on(doSync)}>Try again</button>`;
+ if(s.k==='bad')return top('The new version didn’t pass')+`<p role="alert">It was not loaded. <b class="b">Nothing changed.</b> You are still on version ${cv}.</p><div class="card"><div class="s mu">Tell the assistant this, ask it to fix it, then sync again:</div><div class="s" style="overflow-wrap:anywhere">${esc(s.err)}</div></div>`+shut;
+ return top(`Go back to version ${esc(host.code.previous)}?`)+`<p>Your entries stay as they are. Sync brings the latest version back.</p><div class="foot"><button type="button" class="sec" ${on(close)}>Cancel</button><button type="button" class="pri" ${on(()=>{CHAIN.then(()=>host.goBack())})}>Go back</button></div>`};
+MOD.app=()=>{const c=host.code||{version:VERSION};return box(li('This version',`<span class="b">${esc(c.version)}</span>`,esc(NEWS)))+`<button type="button" class="pri" ${on(doSync)}>Sync</button>${c.previous?`<button type="button" class="sec" ${on(()=>open({t:'code',k:'back'}))}>Go back to version ${esc(c.previous)}</button>`:''}`+pmu('Sync gets the latest version of the app. It needs internet, makes a backup first, and only brings in app code. Your entries never leave this phone.')};
 const LOGN=[['patient','Patient'],['surgery','Surgery'],['day','My day']],REPN=[['workload','Workload'],['excellence','Excellence'],['detail','More detail']];
 const sec=r=>LOGN.some(x=>x[0]===r)?'log':REPN.some(x=>x[0]===r)?'report':'configure';
 POP.menu=()=>'';

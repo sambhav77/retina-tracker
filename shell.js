@@ -34,6 +34,11 @@ async function check(text,data){text=clean(text);
   addEventListener('message',h);f.onload=()=>f.contentWindow.postMessage({code:text,data:data?JSON.parse(JSON.stringify(data)):null,schema:1},'*');
   f.srcdoc='<!doctype html><meta charset="utf-8"><div id="app"></div><script>'+TRIAL+'<\/script>';document.body.append(f)})}
 
+// ---- Sync: the newest app code from the app's own web address (GitHub). Only the code comes in; nothing is sent. ----
+async function latest(ms=20000){let r;try{r=await fetch('app.js?latest='+Date.now(),{cache:'no-store',signal:AbortSignal.timeout(ms)})}catch(e){throw Error('The internet could not be reached. Check the connection and try again.')}
+ if(!r.ok)throw Error('The latest version could not be fetched. Try again in a few minutes.');return clean(await r.text())}
+const verOf=t=>(t.match(/VERSION='([\d.]+)'/)||[])[1]||'1.0';
+
 // ---- what the app code may ask for ----
 const host={
  mode:'phone',installed:false,code:null,
@@ -44,9 +49,11 @@ const host={
  draft(x){if(host.mode==='phone'&&!dead&&db)tx(db,['kv'],'readwrite',t=>{t.objectStore('kv').put(x,'_draft')}).catch(()=>{})},
  download,
  async install(){if(!prompt0)return false;const p=prompt0;prompt0=null;p.prompt();const r=await p.userChoice;return r.outcome==='accepted'},
- check:t=>check(t),
- async useCode(t,version){t=clean(t);await cSet({previous:{text:code.text,version:code.version,custom:code.custom,base:code.base||''},current:{text:t,version,custom:t!==packaged,base:packaged},boots:0,flash:'Version '+version+' loaded'});location.reload()},
- async goBack(){const p=await cGet('previous');if(!p)return;await cSet({current:{...p,custom:p.text!==packaged,base:packaged},previous:null,boots:0,flash:'Back on version '+p.version});location.reload()},
+ // the newest code, or '' when this phone already has it
+ async latest(){const t=await latest();return t===code.text?'':t},
+ check:t=>clean(t).includes('host.latest')?check(t):Promise.resolve({ok:false,err:'This version has no Sync button, so it could not be updated again. Version 1.1 or later is needed.'}),
+ async useCode(t,version,keep){t=clean(t);await cSet({...(keep?{}:{previous:{text:code.text,version:code.version}}),current:{text:t,version,pinned:true},boots:0,flash:'Now on version '+version});location.reload()},
+ async goBack(){const p=await cGet('previous');if(!p)return;await cSet({current:{text:p.text,version:p.version,pinned:true},previous:null,boots:0,flash:'Back on version '+p.version});location.reload()},
  linkCode:()=>Promise.resolve(packaged),
  // a laptop opens a backup made by a changed version with that same version, after the same check
  openWith(d){if(!d.code||clean(d.code)===code.text)return false;
@@ -75,17 +82,23 @@ async function boot(){
  host.mode=mobile||L.data?'phone':'laptop';host.installed=matchMedia('(display-mode: standalone)').matches;
  if(host.mode==='phone'&&navigator.locks)navigator.locks.request('retina',{steal:true},()=>new Promise(()=>{})).catch(()=>taken());
  let cur=await cGet('current');const boots=await cGet('boots')||0,flash=await cGet('flash');
- try{const r=await fetch('app.js');if(!r.ok)throw 0;packaged=clean(await r.text())}catch(e){packaged=cur&&!cur.custom?cur.text:cur&&cur.base||''}
- if(!cur||!cur.custom){if(!packaged){rescue('The app could not be opened','Connect to the internet once and try again.');return}
-  if(!cur||cur.text!==packaged){const n={text:packaged,version:(packaged.match(/VERSION='([\d.]+)'/)||[])[1]||'1.0',custom:false,base:packaged};await cSet({current:n,...(cur?{previous:cur}:{})});cur=n}}
- code=cur;const prev=await cGet('previous'),pv=(packaged.match(/VERSION='([\d.]+)'/)||[])[1];
- host.code={text:code.text,version:code.version,custom:code.custom,previous:prev?prev.version:'',link:code.custom&&packaged&&packaged!==code.base?pv:''};
- const out=[];if(prev)out.push(['Go back to version '+prev.version,()=>host.goBack()]);if(code.custom&&packaged)out.push(['Use the standard version',async()=>{await cSet({current:null,previous:null,boots:0});location.reload()}]);
- if(boots>=3&&code.custom){await cSet({boots:0});rescue('Version '+code.version+' keeps failing to open','',out);return}
+ // the code that came with the install. A laptop only views, so it takes the newest when it can.
+ let fresh=false;try{if(host.mode==='laptop'){packaged=await latest(4000);fresh=true}}catch(e){}
+ if(!packaged)try{const r=await fetch('app.js');if(!r.ok)throw 0;packaged=clean(await r.text())}catch(e){packaged=''}
+ // a phone keeps the version it has until Sync is tapped (pinned). Phones from before Sync existed move to the installed code once.
+ if(!cur||!(cur.pinned||cur.custom)||fresh){if(!packaged&&!cur){rescue('The app could not be opened','Connect to the internet once and try again.');return}
+  if(packaged){const n={text:packaged,version:verOf(packaged),pinned:true};await cSet({current:n,...(cur&&cur.text!==packaged?{previous:{text:cur.text,version:cur.version}}:{})});cur=n}}
+ code={text:cur.text,version:cur.version,custom:cur.text!==packaged};const prev=await cGet('previous');
+ // code without a Sync button of its own is offered the installed code instead
+ host.code={...code,previous:prev?prev.version:'',link:code.custom&&packaged&&!code.text.includes('host.latest')?verOf(packaged):''};
+ const out=[];if(prev)out.push(['Go back to version '+prev.version,()=>host.goBack()]);
+ out.push(['Get the latest version',async()=>{const t=await host.latest();if(!t)throw Error('This is already the latest version.');const r=await check(t);if(!r.ok)throw Error('The latest version did not pass its checks: '+r.err);await host.useCode(t,r.version,true)}]);
+ if(code.custom&&packaged)out.push(['Use the version from the first install',async()=>{await cSet({current:null,previous:null,boots:0});location.reload()}]);
+ if(boots>=3&&prev){await cSet({boots:0});rescue('Version '+code.version+' keeps failing to open','',out);return}
  await cSet({boots:boots+1,flash:null});
  try{const A=await run(code.text);if(L.data&&L.schema>A.schema)throw Error('The entries were saved by a newer version of the app.');app=A.start(el,host,L.data,{draft:L.draft,flash})}
  catch(e){console.error(e);rescue('Version '+code.version+' could not open',String(e&&e.message||e),out);return}
- setTimeout(()=>cSet({boots:0}).catch(()=>{}),2500)}
+ setTimeout(()=>cSet({boots:0}).catch(()=>{}),400)}
 window.RetinaShell={TRIAL,check,get app(){return app},host};
 boot().catch(e=>rescue('The app could not be opened',String(e&&e.message||e)));
 })();

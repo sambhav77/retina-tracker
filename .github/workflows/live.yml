@@ -1,0 +1,70 @@
+# Every change is checked here. If it passes, it joins main and goes live, and the phone gets it with Sync.
+# If it fails, nothing goes live and the phone keeps working as before.
+name: Check and go live
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  actions: write
+concurrency:
+  group: live
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Join a change made on its own branch with the live code
+        if: github.ref != 'refs/heads/main'
+        env:
+          BRANCH: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          git config user.name "Retina Tracker"
+          git config user.email "noreply@localhost"
+          git checkout main
+          other=$(git diff --name-only "main...$SHA" | grep -vx 'app.js' || true)
+          if [ -n "$other" ]; then echo "Only app.js may be changed this way. Also changed: $other"; exit 1; fi
+          git show main:app.js > /tmp/live.js
+          git merge --no-edit -m "Merge $BRANCH" "$SHA"
+      - name: Find the code that was live before
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: git show "$BEFORE:app.js" > /tmp/live.js || rm -f /tmp/live.js
+      - name: Check it
+        run: if [ -f /tmp/live.js ]; then node tests/check.js /tmp/live.js; else node tests/check.js; fi
+      - name: Put the checked change on main and send it live
+        if: github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git push origin main
+          gh workflow run live.yml --ref main
+  live:
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Take only the app's own files
+        run: mkdir /tmp/site && cp -r index.html app.js shell.js sw.js manifest.webmanifest fonts icons /tmp/site/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/site
+      - id: pages
+        uses: actions/deploy-pages@v4
