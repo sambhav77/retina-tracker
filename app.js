@@ -53,8 +53,8 @@
    ===================================================================== */
 (function(){
 'use strict';
-const VERSION='1.2',SCHEMA=1;
-const NEWS='New: post-op patients stay listed until you discharge them, leaving midday counts towards fair share, and days without totals are highlighted.';
+const VERSION='1.3',SCHEMA=1;
+const NEWS='Fixed: entries no longer seem to disappear after skipping the name on a new phone.';
 
 // ============ PART 1: look and starting values ============
 const CSS=`:root{--g:#F4F6F6;--w:#FFFFFF;--ink:#17252C;--mu:#56656D;--ln:#E1E7E8;--a:#1D5C6C;--t:#DFECEF;--at:#7A4E0E;--ab:#F8F0E1;--seg:#E8EDEE;--red:#9A3B32}
@@ -398,6 +398,7 @@ function makePDF(which,o){
 // start() draws the app inside el. host is supplied by the phone: save, replaceAll, download, check, useCode, goBack ...
 function start(el,host,data,opt){
 opt=opt||{};
+const FRESH=!(data&&data.kv&&data.kv.set);
 let TODAY=ymdOf(Date.now()),D=fill(data||emptyData());
 const ac=new AbortController(),sig=ac.signal,listen=(t,e,f)=>t.addEventListener(e,f,{signal:sig}),phone=host.mode==='phone';
 if(!document.getElementById('css-app')){const s=document.createElement('style');s.id='css-app';document.head.append(s)}document.getElementById('css-app').textContent=CSS;
@@ -467,7 +468,7 @@ const TOUCH=new Set(),touch=id=>TOUCH.add(id),SNAP={visits:new Map(),surg:new Ma
 const strip=x=>JSON.stringify(x,(k,v)=>k==='now'?undefined:v);
 const RECENT=()=>addD(TODAY,-60),eachSmall=f=>{const r=RECENT();DB.visits.forEach(x=>x.date>=r&&f('visits',x.id,x));DB.surg.forEach(x=>f('surg',x.id,x));DB.rop.forEach(x=>f('rop',x.id,x));for(const d in DAYS)f('days',d,DAYS[d]);KVK.forEach(k=>f('kv',k,D.kv[k]))};
 const snapAll=()=>{for(const s in SNAP)SNAP[s].clear();TOUCH.clear();eachSmall((s,k,x)=>SNAP[s].set(k,strip(x)))};
-snapAll();
+snapAll();if(FRESH)SNAP.kv.clear(); // no settings saved yet: the first save writes them all
 let CHAIN=Promise.resolve();
 function changes(){const out=[],had={surg:new Set(),rop:new Set(),days:new Set(),visits:new Set()};sync();
  const put=(s,k,x)=>{const j=strip(x);if(SNAP[s].get(k)!==j)out.push({s,k,v:JSON.parse(j),j});if(had[s])had[s].add(k)};

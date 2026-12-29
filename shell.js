@@ -12,7 +12,7 @@ const tx=(d,stores,mode,f)=>new Promise((ok,no)=>{let t;try{t=d.transaction(stor
 const cGet=k=>tx(cdb,['c'],'readonly',t=>t.objectStore('c').get(k)),cSet=o=>tx(cdb,['c'],'readwrite',t=>{for(const k in o)o[k]===null?t.objectStore('c').delete(k):t.objectStore('c').put(o[k],k)});
 async function load(){const r={};await tx(db,STORES,'readonly',t=>{STORES.forEach(s=>{const a=t.objectStore(s);r[s]={};a.getAll().onsuccess=e=>r[s].v=e.target.result;a.getAllKeys().onsuccess=e=>r[s].k=e.target.result})});
  const obj=s=>Object.fromEntries(r[s].k.map((k,i)=>[k,r[s].v[i]])),kv=obj('kv');
- if(!kv.set)return{data:null};
+ if(!kv.set&&!r.visits.k.length&&!r.surg.k.length&&!r.rop.k.length&&!r.days.k.length)return{data:null}; // new only when nothing at all is saved
  return{schema:kv._schema||1,draft:kv._draft,data:{visits:r.visits.v,surg:r.surg.v,rop:r.rop.v,days:obj('days'),kv:Object.fromEntries(KV.filter(k=>kv[k]!==undefined).map(k=>[k,kv[k]]))}}}
 const download=(name,x,type)=>{const u=URL.createObjectURL(new Blob([x],{type})),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000)};
 
