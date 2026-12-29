@@ -53,8 +53,8 @@
    ===================================================================== */
 (function(){
 'use strict';
-const VERSION='1.3',SCHEMA=1;
-const NEWS='Fixed: entries no longer seem to disappear after skipping the name on a new phone.';
+const VERSION='1.4',SCHEMA=1;
+const NEWS='The Report tab is now called Dashboard.';
 
 // ============ PART 1: look and starting values ============
 const CSS=`:root{--g:#F4F6F6;--w:#FFFFFF;--ink:#17252C;--mu:#56656D;--ln:#E1E7E8;--a:#1D5C6C;--t:#DFECEF;--at:#7A4E0E;--ab:#F8F0E1;--seg:#E8EDEE;--red:#9A3B32}
@@ -831,15 +831,15 @@ MOD.app=()=>{const c=host.code||{version:VERSION};return box(li('This version',`
 const LOGN=[['patient','Patient'],['surgery','Surgery'],['day','My day']],REPN=[['workload','Workload'],['excellence','Excellence'],['detail','More detail']];
 const sec=r=>LOGN.some(x=>x[0]===r)?'log':REPN.some(x=>x[0]===r)?'report':'configure';
 POP.menu=()=>'';
-const drawer=()=>`<div class="scrim" data-scrim><div class="drawer" role="dialog" aria-modal="true" aria-label="Menu"><div class="row" style="margin-bottom:8px"><span class="f1 b" style="font-size:18px;padding-left:12px">Retina Tracker</span><button type="button" class="ib" aria-label="Close" ${on(close)}>${ic('close',20)}</button></div>${[['log','Log','Patients, surgery, my day','patient'],['report','Report','Workload, excellence','workload'],['configure','Configure',bkDue()?'Last backup '+bkText():'Lists, prices, backup','configure']].map(([k,l,s,r])=>`<button type="button" class="nav" ${sec(S.route)===k?'aria-current="page"':''} ${on(()=>go(S.lastIn&&S.lastIn[k]||r))}>${ic(k==='report'?'workload':k,24)}<span>${l}<small>${s}</small></span></button>`).join('')}</div></div>`;
+const drawer=()=>`<div class="scrim" data-scrim><div class="drawer" role="dialog" aria-modal="true" aria-label="Menu"><div class="row" style="margin-bottom:8px"><span class="f1 b" style="font-size:18px;padding-left:12px">Retina Tracker</span><button type="button" class="ib" aria-label="Close" ${on(close)}>${ic('close',20)}</button></div>${[['log','Log','Patients, surgery, my day','patient'],['report','Dashboard','Workload, excellence','workload'],['configure','Configure',bkDue()?'Last backup '+bkText():'Lists, prices, backup','configure']].map(([k,l,s,r])=>`<button type="button" class="nav" ${sec(S.route)===k?'aria-current="page"':''} ${on(()=>go(S.lastIn&&S.lastIn[k]||r))}>${ic(k==='report'?'workload':k,24)}<span>${l}<small>${s}</small></span></button>`).join('')}</div></div>`;
 const V={patient:viewPatient,surgery:viewSurgery,day:viewDay,workload:viewReport,excellence:viewReport,detail:viewReport,configure:viewConfig};
 function html(){H=[];if(S.gate)return`<main id="m-gate"><div class="page">${GATE[S.gate]()}</div></main>`+statbar()+(S.sheet?sheet(POP[S.sheet.t](S.sheet)):'');const v=V[S.route](),s=sec(S.route);
  const tabs=s==='log'?LOGN:s==='report'?REPN:null;
  const main=`<main id="m-${S.route}-${S.c.mod}"><div class="page">${v.body}</div></main>`;
  const ov=S.sheet?(S.sheet.t==='menu'?drawer():sheet(POP[S.sheet.t](S.sheet))):'';
- if(!S.wide)return main+statbar()+(v.foot||'')+(tabs?`<nav class="tabs" aria-label="${s==='log'?'Log':'Report'}">${tabs.map(([k,l])=>`<a href="#${k}" ${k===S.route?'aria-current="page"':''}>${ic(k,23)}<span>${l}</span></a>`).join('')}</nav>`:'')+ov;
+ if(!S.wide)return main+statbar()+(v.foot||'')+(tabs?`<nav class="tabs" aria-label="${s==='log'?'Log':'Dashboard'}">${tabs.map(([k,l])=>`<a href="#${k}" ${k===S.route?'aria-current="page"':''}>${ic(k,23)}<span>${l}</span></a>`).join('')}</nav>`:'')+ov;
  const nav=([k,l])=>`<a class="nav" href="#${k}" ${k===S.route?'aria-current="page"':''}>${ic(k,22)}<span class="f1">${l}</span></a>`;
- return `<nav class="rail" aria-label="Main"><div class="nm">Retina Tracker</div>${S.view?'':`<h2 style="padding-top:0">Log</h2>${LOGN.map(nav).join('')}`}<h2${S.view?' style="padding-top:0"':''}>Report</h2>${REPN.map(nav).join('')}${S.view?'':`<div style="height:14px"></div>${nav(['configure','Configure'])}`}</nav>`+main+statbar()+ov}
+ return `<nav class="rail" aria-label="Main"><div class="nm">Retina Tracker</div>${S.view?'':`<h2 style="padding-top:0">Log</h2>${LOGN.map(nav).join('')}`}<h2${S.view?' style="padding-top:0"':''}>Dashboard</h2>${REPN.map(nav).join('')}${S.view?'':`<div style="height:14px"></div>${nav(['configure','Configure'])}`}</nav>`+main+statbar()+ov}
 
 const app=el;let opener=null,had=false,busy=false;
 const morph=(a,b)=>{if(a.nodeType!==b.nodeType||a.nodeName!==b.nodeName||a.id!==b.id){a.replaceWith(b);return}
