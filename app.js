@@ -54,8 +54,8 @@
    ===================================================================== */
 (function(){
 'use strict';
-const VERSION='1.7',SCHEMA=1;
-const NEWS='New Today screen, Full report PDF, weekly periods and trends, and fixes to the recent surgeries list.';
+const VERSION='1.8',SCHEMA=1;
+const NEWS='The Full report has its own ROP section, and the yearly indentation count now runs April to March.';
 
 // ============ PART 1: look and starting values ============
 const CSS=`:root{--g:#F4F6F6;--w:#FFFFFF;--ink:#17252C;--mu:#56656D;--ln:#E1E7E8;--a:#1D5C6C;--t:#DFECEF;--at:#7A4E0E;--ab:#F8F0E1;--seg:#E8EDEE;--red:#9A3B32}
@@ -380,7 +380,11 @@ function makePDF(which,o){
   long('EMR count against this app, days with an EMR number',['Month','EMR','This app','App as % of EMR'],F.months.filter(m=>m.q.emrDays).map(m=>[mon(m.a),fmt(m.q.emr),fmt(m.q.emrMine),m.q.emr?one(m.q.emrMine/m.q.emr*100):'–']),.34);
   if(F.ly){const a=F.ly.a,b=F.ly.b;long('Same dates last year, from '+day(F.ly.f),['Measure','This period','Last year'],[['Working days',fmt(F.ly.an),fmt(F.ly.bn)],['Unique patients',fmt(a.seen),fmt(b.seen)],['Patients per working day',per(a.seen,F.ly.an),per(b.seen,F.ly.bn)],['Exams with re-exams',fmt(a.seen+a.re),fmt(b.seen+b.re)],['My share of OPD',one(a.share),one(b.share)],['Fair share',one(a.fair),one(b.fair)],['Workload ratio',rt(a.ratio),rt(b.ratio)],['Surgeries',fmt(a.surg.length),fmt(b.surg.length)],['Operating days',fmt(a.od),fmt(b.od)]],.5)}
   const items=k=>Object.entries(x[k]).sort((a,b)=>b[1]-a[1]).map(([n,v])=>[n,fmt(v)]);
-  long('Investigations',['Item','Count'],items('inv'),.7);long('Drugs, glasses and other work',['Item','Count'],[...items('drugs'),['Glass prescriptions',fmt(x.gp)],['Indentations',fmt(x.ind)],['Post-op visits',fmt(x.post)],['Opinions to fellows',fmt(x.op)],['ROP telescreening',fmt(x.tele)]],.7);
+  long('Investigations',['Item','Count'],items('inv'),.7);long('Drugs, glasses and other work',['Item','Count'],[...items('drugs'),['Glass prescriptions',fmt(x.gp)],['Indentations',fmt(x.ind)],['Post-op visits',fmt(x.post)],['Opinions to fellows',fmt(x.op)]],.7);
+  const las=l=>l.filter(r=>/laser/i.test(r.drug)).length,drugs=[...new Set(x.rop.map(r=>r.drug))];
+  long('ROP (retinopathy of prematurity)',['Measure','Count'],[['Babies seen in OPD',fmt(x.ropB)],['ROP visits in OPD',fmt(x.ropV)],['Telescreening cases',fmt(x.tele)],['Injections given',fmt(x.rop.length-las(x.rop))],['Lasers given',fmt(las(x.rop))]],.7);
+  long('ROP treatments by type',['Treatment','Count','Eyes'],drugs.map(n=>{const l=x.rop.filter(r=>r.drug===n);return[n,fmt(l.length),fmt(l.reduce((a,r)=>a+(r.eye==='B'?2:1),0))]}),.6);
+  long('ROP month by month',['Month','Babies','Visits','Telescreening','Injections','Lasers'],F.months.filter(m=>m.q.ropV||m.q.tele||m.q.rop.length).map(m=>[mon(m.a),fmt(m.q.ropB),fmt(m.q.ropV),fmt(m.q.tele),fmt(m.q.rop.length-las(m.q.rop)),fmt(las(m.q.rop))]),.2);
   long('Time',['Measure','Value'],[['Average exam',mi(x.exA)],['Exam with indentation',mi(x.exIA)],['Exam without indentation',mi(x.exNA)],['Time between patients',mi(x.btA)],['Utilisation',x.util===null?'–':Math.round(x.util)+'%'],['Re-examined patients',fmt(x.reP)],['Average re-exam',mi(x.rtA)],['Total re-exam time',hm(x.rt[0]/60)]],.7);
   long('Time away from OPD',['Reason','Times','Whole days','Time','Missed'],Object.entries(F.aw).map(([r,q])=>[r,fmt(q.n),fmt(q.whole),hm(q.min),fmt(q.miss)]),.32);
   if(o.money)long('Money by month',['Month','Advised','Confirmed'],F.money.map(([m,a,c])=>[mon(m),rs(a),rs(c)]),.4);
@@ -635,7 +639,8 @@ function viewDay(){const d=day(S.d),past=S.d!==TODAY,n=seen(S.d),t=+d.tot,sh=RU.
  const aw=grp(lab('Time away',lk('Add',()=>open({t:'aw',i:-1,x:{k:'Left',r:'OT',f:'',to:'',a:'',b:'',n:''}}))),box(d.away.length?d.away.map((x,i)=>{const ok=x.k==='Whole day'||missed(x,d)!==null||leftOnly(x,d);return `<button type="button" class="li" ${on(()=>open({t:'aw',i,x:{k:'Left',...x}}))}><div class="f1"><div>${x.k==='Late'?'Started late':esc(x.r)}</div><div class="${ok?'':'amb'}">${awT(x,d)}</div>${x.n?`<div>${esc(x.n)}</div>`:''}</div><span class="mu">${ic('right',18)}</span></button>`}).join(''):'<div class="li mu">None</div>')+'').replace(/<\/div><\/section>$/,`<div class="li"><span>Leave this day out of my figures</span>${sw(d.out,()=>{d.out=!d.out;keep();auto()},'Leave this day out of my figures')}</div></div></section>`);
  const fx=fixes(),bar=(fx.length?`<button type="button" class="note b" style="align-items:center;width:100%;min-height:48px;padding:10px 16px;text-align:left" ${on(()=>open({t:'fix'}))}><span class="f1">${fx.length} ${fx.length>1?'days':'day'} to fix</span>${ic('right',18)}</button>`:'')+(past?`<div class="note" style="align-items:center;padding:6px 8px 6px 16px"><span class="f1"><b class="b">Viewing ${wd(S.d)}</b></span><button type="button" class="pill act" ${on(()=>up(S,{d:TODAY}))}>Back to today</button></div>`:'');
  return{body:nav+bar+`<div class="two"><div class="col">${op}${S.wide?aw:end}${S.wide?'':opt}</div><div class="col">${S.wide?end+opt+notes:notes+aw}</div></div>`+indCard(S.d)}}
-const indCard=d=>{const n=f=>RU.sum(f,d).ind;return grp(lab('Indentations'),box([[d===TODAY?'Today':dm(d),RU.dayStat(d).ind],['That week',n(wk(d))],['In '+d.slice(0,4),n(d.slice(0,4)+'-01-01')]].map(([l,v])=>li(l,`<span class="b">${fmt(v)}</span>`)).join('')))};
+const fy=d=>+d.slice(5,7)>=4?+d.slice(0,4):d.slice(0,4)-1;
+const indCard=d=>{const n=f=>RU.sum(f,d).ind;return grp(lab('Indentations'),box([[d===TODAY?'Today':dm(d),RU.dayStat(d).ind],['That week',n(wk(d))],['Financial year '+fy(d)+'–'+String(fy(d)+1).slice(2),n(fy(d)+'-04-01')]].map(([l,v])=>li(l,`<span class="b">${fmt(v)}</span>`)).join('')))};
 function viewToday(){const q=RU.dayStat(TODAY),x=day(TODAY),y=RU.dayShare(TODAY,q.seen),mo=RU.sum(TODAY.slice(0,7)+'-01',TODAY),mi=a=>a[1]?(a[0]/a[1]/60).toFixed(1)+' min':'–',sur=n=>(n>=0.5?'+':'')+Math.round(n);
  const ex=q.ex[1]+q.rt[1],ca=ex?(q.ex[0]+q.rt[0])/ex:null,bt=q.bt[1]?q.bt[0]/q.bt[1]:null,util=ca!==null&&bt!==null&&ca+bt>0?Math.round(ca/(ca+bt)*100)+'%':'–';
  const rows=l=>box(l.map(([a,b,c])=>li(a,`<span class="b" style="text-align:right">${b}</span>`,c)).join(''));
@@ -828,7 +833,7 @@ POP.share=q=>{const w=q.full?'Full':S.route==='excellence'?'Excellence':'Workloa
 // the longer report: month and week tables, counts, times, last year and the days to explain
 function fullData(p,withNotes){const[f0,t]=spanOf(p),f=RU.first&&RU.first>f0?RU.first:f0,s=RU.sum(f,t);
  const days=(a,b)=>RU.dates.filter(d=>d>=a&&d<=b&&RU.dayStat(d).seen).length,clean=x=>String(x).replace(/\d{6,}/g,'...').replace(/[^\x20-\xff]/g,'?'); // long numbers could be a UHID
- const parts=(start,next)=>{const l=[];for(let a=start(f);a<=t;a=next(a)){const e=addD(next(a),-1),x=a<f?f:a,y=e>t?t:e,q=RU.sum(x,y);if(q.entries||q.surg.length)l.push({a,q,n:days(x,y)})}return l};
+ const parts=(start,next)=>{const l=[];for(let a=start(f);a<=t;a=next(a)){const e=addD(next(a),-1),x=a<f?f:a,y=e>t?t:e,q=RU.sum(x,y);if(q.entries||q.surg.length||q.rop.length||q.tele)l.push({a,q,n:days(x,y)})}return l};
  const months=parts(d=>d.slice(0,7)+'-01',d=>addM(d.slice(0,7),1)+'-01'),weeks=parts(wk,d=>addD(d,7));
  let ly=null;if(RU.first){const ny=nextY(RU.first),a=f<ny?ny:f;if(a<=t){const c=RU.sum(a,t),b=RU.sum(lastY(a),lastY(t));if(b.entries||b.surg.length)ly={f:a,t,a:c,b,an:days(a,t),bn:days(lastY(a),lastY(t))}}}
  const low=[];RU.dates.forEach(d=>{if(d<f||d>t||d>=TODAY)return;const n=RU.dayStat(d).seen;if(!n)return;const y=RU.dayShare(d,n);let why='';
