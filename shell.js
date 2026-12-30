@@ -4,7 +4,16 @@
 (()=>{
 'use strict';
 const STORES=['visits','surg','rop','days','kv'],KV=['lists','off','hide','prices','fair','set'],el=document.getElementById('app');
-let db=null,cdb=null,code=null,app=null,prompt0=null,asked=false,dead=false,packaged='';
+let db=null,cdb=null,code=null,app=null,prompt0=null,asked=false,dead=false,packaged='',stage='Starting',timer=0;
+
+// ---- never a blank or stuck screen: if opening stalls, start again by itself once, then say what is stuck. A slow start that finishes later still opens. ----
+const tries=n=>{try{const k='retina-tries',v=+sessionStorage.getItem(k)||0;n?sessionStorage.setItem(k,v+n):sessionStorage.removeItem(k);return v}catch(e){return 1}};
+const watch=(ms,what)=>{stage=what;clearTimeout(timer);timer=setTimeout(()=>{if(!tries(1)){location.reload();return}
+ rescue('The app is taking too long to open','It is stuck at: '+stage+'.',[],true)},ms)};
+const opened=()=>{clearTimeout(timer);tries(0)};
+const within=(p,ms,or)=>Promise.race([p,new Promise(r=>setTimeout(()=>r(or),ms))]);
+// has the browser agreed not to clear the entries by itself? true, false, or undefined when it cannot say
+const askSafe=f=>{try{return Promise.resolve(navigator.storage[f]()).then(v=>host.safe=!!v,()=>host.safe)}catch(e){return Promise.resolve(host.safe)}};
 
 // ---- storage ----
 const openDB=(name,stores)=>new Promise((ok,no)=>{const r=indexedDB.open(name,1);r.onupgradeneeded=()=>stores.forEach(s=>r.result.createObjectStore(s));r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();ok(r.result)};r.onerror=()=>no(r.error);r.onblocked=()=>no(Error('Storage is busy in another window'))});
@@ -41,8 +50,9 @@ const verOf=t=>(t.match(/VERSION='([\d.]+)'/)||[])[1]||'1.0';
 
 // ---- what the app code may ask for ----
 const host={
- mode:'phone',installed:false,code:null,
- async save(ch){if(host.mode==='laptop')return;if(dead)throw Error('Open in another window');if(!asked){asked=true;try{navigator.storage.persist()}catch(e){}}
+ mode:'phone',installed:false,code:null,safe:undefined,
+ protect:()=>askSafe('persist'),
+ async save(ch){if(host.mode==='laptop')return;if(dead)throw Error('Open in another window');if(!asked){asked=true;askSafe('persist')}
   await tx(db,STORES,'readwrite',t=>{ch.forEach(c=>c.v===null?t.objectStore(c.s).delete(c.k):t.objectStore(c.s).put(c.v,c.k));t.objectStore('kv').put(1,'_schema')})},
  async replaceAll(d){if(host.mode==='laptop')return;if(dead)throw Error('Open in another window');
   await tx(db,STORES,'readwrite',t=>{const o=n=>t.objectStore(n);STORES.forEach(n=>o(n).clear());['visits','surg','rop'].forEach(n=>d[n].forEach(x=>o(n).put(x,x.id)));for(const k in d.days)o('days').put(d.days[k],k);KV.forEach(k=>d.kv[k]!==undefined&&o('kv').put(d.kv[k],k));o('kv').put(1,'_schema')})},
@@ -61,8 +71,8 @@ const host={
    app.stop();const A=await run(code.text);app=A.start(el,host,d.data,{view:{made:d.made+'. Shown with the standard version'}})})();return true}};
 
 // ---- if the app cannot start ----
-function rescue(title,why,extra=[]){dead=false;el.className='';el.innerHTML='';const b=document.createElement('div');b.className='sh';const add=(t,x)=>{const e=document.createElement(t);e.textContent=x;b.append(e);return e};
- add('h1',title);add('p','Your entries are still on this phone.');
+function rescue(title,why,extra=[],stuck){if(!stuck)opened();dead=false;el.className='';el.innerHTML='';const b=document.createElement('div');b.className='sh';const add=(t,x)=>{const e=document.createElement(t);e.textContent=x;b.append(e);return e};
+ add('h1',title);add('p',stuck?'This does not change your entries.':'Your entries are still on this phone.');
  const btn=(l,f)=>{const e=add('button',l);e.type='button';e.onclick=async()=>{e.disabled=true;try{await f()}catch(x){m.textContent=String(x.message||x)}e.disabled=false}};
  extra.forEach(([l,f])=>btn(l,f));btn('Try again',()=>location.reload());
  if(db)btn('Save a backup file',async()=>{const r=await load();if(!r.data)throw Error('There are no entries yet.');download('Retina Tracker backup '+new Date().toISOString().slice(0,10)+'.json',JSON.stringify({app:'Retina Tracker',schema:r.schema,version:'',made:new Date().toLocaleString('en-GB'),data:r.data}),'application/json')});
@@ -73,18 +83,23 @@ const taken=()=>{dead=true;const s=document.createElement('div');s.className='sh
 async function newer(){if(!('serviceWorker'in navigator))return false;const g=await navigator.serviceWorker.getRegistration();if(!g||!g.waiting||!navigator.serviceWorker.controller)return false;
  return new Promise(r=>{navigator.serviceWorker.addEventListener('controllerchange',()=>r(true),{once:true});setTimeout(()=>r(false),2000);g.waiting.postMessage('use')})}
 async function boot(){
+ watch(7000,'getting ready');
  if(await newer().catch(()=>false)){location.reload();return}
  addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt0=e});
  if('serviceWorker'in navigator&&window.isSecureContext)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{});
+ watch(7000,'opening the phone’s storage');
  try{db=await openDB('retina',STORES);cdb=await openDB('retina-code',['c'])}catch(e){rescue('The phone’s storage could not be opened','Close other Retina Tracker windows and try again. '+(e&&e.message||''));return}
+ watch(15000,'reading the entries');
  let L;try{L=await load()}catch(e){rescue('The entries could not be read',String(e&&e.message||e));return}
  const mobile=/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
  host.mode=mobile||L.data?'phone':'laptop';host.installed=matchMedia('(display-mode: standalone)').matches;
  if(host.mode==='phone'&&navigator.locks)navigator.locks.request('retina',{steal:true},()=>new Promise(()=>{})).catch(()=>taken());
+ await within(askSafe('persisted'),500);
  let cur=await cGet('current');const boots=await cGet('boots')||0,flash=await cGet('flash');
  // the code that came with the install. A laptop only views, so it takes the newest when it can.
+ const kept=cur&&(cur.pinned||cur.custom);watch(kept?12000:35000,kept?'starting the app':'downloading the app');
  let fresh=false;try{if(host.mode==='laptop'){packaged=await latest(4000);fresh=true}}catch(e){}
- if(!packaged)try{const r=await fetch('app.js');if(!r.ok)throw 0;packaged=clean(await r.text())}catch(e){packaged=''}
+ if(!packaged)try{const r=await fetch('app.js',{signal:AbortSignal.timeout(kept?1500:25000)});if(!r.ok)throw 0;packaged=clean(await r.text())}catch(e){packaged=''}
  // a phone keeps the version it has until Sync is tapped (pinned). Phones from before Sync existed move to the installed code once.
  if(!cur||!(cur.pinned||cur.custom)||fresh){if(!packaged&&!cur){rescue('The app could not be opened','Connect to the internet once and try again.');return}
   if(packaged){const n={text:packaged,version:verOf(packaged),pinned:true};await cSet({current:n,...(cur&&cur.text!==packaged?{previous:{text:cur.text,version:cur.version}}:{})});cur=n}}
@@ -96,7 +111,7 @@ async function boot(){
  if(code.custom&&packaged)out.push(['Use the version from the first install',async()=>{await cSet({current:null,previous:null,boots:0});location.reload()}]);
  if(boots>=3&&prev){await cSet({boots:0});rescue('Version '+code.version+' keeps failing to open','',out);return}
  await cSet({boots:boots+1,flash:null});
- try{const A=await run(code.text);if(L.data&&L.schema>A.schema)throw Error('The entries were saved by a newer version of the app.');app=A.start(el,host,L.data,{draft:L.draft,flash})}
+ try{const A=await run(code.text);if(L.data&&L.schema>A.schema)throw Error('The entries were saved by a newer version of the app.');app=A.start(el,host,L.data,{draft:L.draft,flash});opened()}
  catch(e){console.error(e);rescue('Version '+code.version+' could not open',String(e&&e.message||e),out);return}
  setTimeout(()=>cSet({boots:0}).catch(()=>{}),400)}
 window.RetinaShell={TRIAL,check,get app(){return app},host};

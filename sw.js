@@ -1,5 +1,5 @@
 // Keeps the app's own files on the phone so it opens with no internet. It never stores or sends entries.
-const VERSION='7cdb6f9bf2b9';
+const VERSION='249b96fe61fa';
 const FILES=['./','index.html','shell.js','app.js','manifest.webmanifest','fonts/figtree.woff2','fonts/figtree-ext.woff2','icons/icon-192.png','icons/icon-512.png','icons/maskable-512.png'];
 const NAME='retina-app-'+VERSION,LIST=new Set(FILES.map(f=>new URL(f,registration.scope).pathname));
 addEventListener('install',e=>{e.waitUntil(caches.open(NAME).then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:'reload'})))))});
